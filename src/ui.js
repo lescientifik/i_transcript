@@ -1,9 +1,10 @@
 import { cachedResults, cancelRecording, currentAudioId, getModelsToRun, isRecording, recordedBlob, startRecording, stopRecording, updateRecorderUI } from './audio.js';
-import { MODELS, isModelAvailable } from './shared/models.js';
+import { KEY_LABELS, MODELS, isModelAvailable, selectedModels } from './shared/models.js';
 import { saveState, state } from './shared/state.js';
 import { cleanupResult, fmtCost, refreshCostStrip, refreshPromptRowVisibility, refreshSelectedLabel, runTranscriptions } from './transcription.js';
 import { getVad } from './shared/audio-codec.js';
-import { DEFAULT_ANTHROPIC_POSTPROCESS_MODEL, DEFAULT_PP_EFFORT, DEFAULT_PP_TIER, DEFAULT_POSTPROCESS_MODEL, DEFAULT_POSTPROCESS_PROMPT, PP_TIERS, prettyModelName } from './shared/postprocess.js';
+import { createToast, isTypingTarget } from './shared/dom.js';
+import { DEFAULT_ANTHROPIC_POSTPROCESS_MODEL, DEFAULT_PP_EFFORT, DEFAULT_PP_TIER, DEFAULT_POSTPROCESS_MODEL, DEFAULT_POSTPROCESS_PROMPT, PP_TIERS, normalizeTier, prettyModelName, rawSummaryText } from './shared/postprocess.js';
 
 /* ============================================================ *
  * DOM REFS
@@ -47,20 +48,19 @@ export const dom = {
   ppTierDrawer: $('pp-tier-drawer'),
   ppEffort: $('pp-effort'),
   ppCustom: $('pp-custom'),
-  scCleanup: $('sc-cleanup'),
   ppPrompt: $('pp-prompt'),
   ppReset: $('pp-reset'),
   modelFilter: $('model-filter'),
   drawerLangSelect: $('drawer-lang-select'),
   sttHint: $('stt-hint'),
   modelCatalogStatus: $('model-catalog-status'),
-  scRecord: $('sc-record'),
-  scCancel: $('sc-cancel'),
-  scSend: $('sc-send'),
-  scCopy: $('sc-copy'),
-  scSettings: $('sc-settings'),
   toast: $('toast')
 };
+const shortcutInputs = document.querySelectorAll('.shortcut-input');
+
+export function findCard(modelId) {
+  return dom.resultsContainer.querySelector(`.card[data-model-id="${CSS.escape(modelId)}"]`);
+}
 
 /* ============================================================ *
  * RESULTS RENDERING
@@ -68,7 +68,7 @@ export const dom = {
 export function renderResultsLayout() {
   dom.resultsContainer.className = '';
   dom.resultsContainer.innerHTML = '';
-  const sel = state.selectedModelIds.map(id => MODELS.find(m => m.id === id)).filter(Boolean);
+  const sel = selectedModels();
 
   if (sel.length === 0) {
     const empty = document.createElement('div');
@@ -124,12 +124,7 @@ function makeCard(model) {
   const body = document.createElement('div');
   body.className = 'card-body empty';
   body.dataset.bodySlot = '';
-  if (!available) {
-    const keyName = model.requiredKey === 'openrouter' ? 'OpenRouter' : 'Mistral';
-    body.textContent = `⚠ Disabled — missing ${keyName} API key`;
-  } else {
-    body.textContent = '— no result yet —';
-  }
+  body.textContent = available ? '— no result yet —' : `⚠ Disabled — missing ${KEY_LABELS[model.requiredKey]} API key`;
   card.appendChild(body);
 
   // Raw (pre-AI-cleanup) transcript, collapsed. Filled by setCardResult.
@@ -172,7 +167,7 @@ function makeCard(model) {
 }
 
 export function setCardLoading(modelId) {
-  const card = dom.resultsContainer.querySelector(`.card[data-model-id="${CSS.escape(modelId)}"]`);
+  const card = findCard(modelId);
   if (!card) return;
   const body = card.querySelector('[data-body-slot]');
   body.contentEditable = 'false';
@@ -183,7 +178,7 @@ export function setCardLoading(modelId) {
 
 /* Intermediate state while the AI cleanup runs: raw text shown dimmed. */
 export function setCardCleaning(modelId, rawText, modelLabel = '') {
-  const card = dom.resultsContainer.querySelector(`.card[data-model-id="${CSS.escape(modelId)}"]`);
+  const card = findCard(modelId);
   if (!card) return;
   const body = card.querySelector('[data-body-slot]');
   body.contentEditable = 'false';
@@ -201,7 +196,7 @@ export function setCardResult(modelId, text, costUsd, durationSec, extra = {}) {
   const { raw = null, ppError = null, replay = false, ppLabel = null } = extra;
   const sttCost = extra.sttCost !== undefined ? extra.sttCost : costUsd;
   cachedResults[modelId] = { audioId: currentAudioId, text, costUsd, durationSec, raw, ppError, sttCost, ppLabel };
-  const card = dom.resultsContainer.querySelector(`.card[data-model-id="${CSS.escape(modelId)}"]`);
+  const card = findCard(modelId);
   if (!card) return;
   const body = card.querySelector('[data-body-slot]');
   body.className = 'card-body';
@@ -211,22 +206,17 @@ export function setCardResult(modelId, text, costUsd, durationSec, extra = {}) {
   const slot = card.querySelector('[data-cost-slot]');
   slot.innerHTML = `<b>${fmtCost(costUsd)}</b><span class="duration">${durationSec.toFixed(1)}s audio</span>`;
   const rawBox = card.querySelector('[data-raw-slot]');
-  if (rawBox) {
-    const showRaw = raw != null && (raw !== text || ppError);
-    rawBox.hidden = !showRaw;
-    if (showRaw) {
-      rawBox.querySelector('summary').textContent = ppError
-        ? `⚠ AI cleanup failed — showing raw transcript (${ppError.substring(0, 120)})`
-        : `raw transcript (before AI cleanup${ppLabel ? ' · ' + ppLabel : ''})`;
-      rawBox.classList.toggle('failed', !!ppError);
-      rawBox.querySelector('.card-raw-text').textContent = ppError ? '' : raw;
-    }
+  const showRaw = raw != null && (raw !== text || ppError);
+  rawBox.hidden = !showRaw;
+  if (showRaw) {
+    rawBox.querySelector('summary').textContent = rawSummaryText(ppError, ppLabel);
+    rawBox.classList.toggle('failed', !!ppError);
+    rawBox.querySelector('.card-raw-text').textContent = ppError ? '' : raw;
   }
   const copyBtn = card.querySelector('[data-copy-btn]');
   copyBtn.disabled = !text;
   const cleanBtn = card.querySelector('[data-clean-btn]');
-  const hasText = !!text && !text.startsWith('— ');
-  cleanBtn.disabled = !hasText;
+  cleanBtn.disabled = !text || text.startsWith('— ');
   cleanBtn.querySelector('[data-clean-label]').textContent = ppLabel ? '✨ redo cleanup' : '✨ clean up';
   updateRecorderUI(); // refresh Send button (may now be disabled)
   // Auto-copy in mono mode when the option is on
@@ -237,7 +227,7 @@ export function setCardResult(modelId, text, costUsd, durationSec, extra = {}) {
 
 export function setCardError(modelId, message) {
   cachedResults[modelId] = { audioId: currentAudioId, error: message };
-  const card = dom.resultsContainer.querySelector(`.card[data-model-id="${CSS.escape(modelId)}"]`);
+  const card = findCard(modelId);
   if (!card) return;
   const body = card.querySelector('[data-body-slot]');
   body.contentEditable = 'false';
@@ -258,20 +248,11 @@ export function openDrawer() {
   dom.defaultPrompt.value = state.defaultPrompt;
   dom.autoRunCopy.checked = !!state.autoRunCopy;
   dom.vadEnabled.checked = !!state.vadEnabled;
-  dom.ppEnabledDrawer.checked = !!state.postProcessEnabled;
   dom.drawerLangSelect.value = state.lang;
   dom.sttHint.value = state.sttPrompt || '';
-  dom.ppModel.value = state.postProcessModel || '';
-  dom.ppAnthropicModel.value = state.postProcessAnthropicModel || '';
-  refreshPostProcessRoute();
-  dom.ppPrompt.value = state.postProcessPrompt || '';
-  dom.scRecord.value = state.shortcuts.record;
-  dom.scCancel.value = state.shortcuts.cancel;
-  dom.scSend.value = state.shortcuts.send;
-  dom.scCopy.value = state.shortcuts.copy;
-  dom.scSettings.value = state.shortcuts.settings;
-  dom.scCleanup.value = state.shortcuts.cleanup;
-  dom.ppEffort.value = state.postProcessEffort || DEFAULT_PP_EFFORT;
+  fillPostProcessFields();
+  refreshPostProcessUI();
+  shortcutInputs.forEach(input => { input.value = state.shortcuts[input.dataset.action]; });
   refreshModelList();
 }
 function closeDrawer() {
@@ -288,9 +269,8 @@ export function refreshModelList() {
     const available = isModelAvailable(m);
     const item = document.createElement('label');
     item.className = 'model-item' + (isSel ? ' selected' : '') + (available ? '' : ' disabled');
-    const keyName = m.requiredKey === 'openrouter' ? 'OpenRouter' : 'Mistral';
     const disabledHint = available ? '' :
-      `<div class="model-item-disabled-hint">⚠ Add ${keyName} API key to enable</div>`;
+      `<div class="model-item-disabled-hint">⚠ Add ${KEY_LABELS[m.requiredKey]} API key to enable</div>`;
     item.innerHTML = `
       <input type="checkbox" ${isSel ? 'checked' : ''} ${available ? '' : 'disabled'} data-mid="${m.id}">
       <div class="model-item-info">
@@ -334,14 +314,6 @@ function keyMatches(e, target) {
   if (target === 'Escape') return e.key === 'Escape';
   // Single character match (case-insensitive)
   if (target.length === 1) return e.key.toLowerCase() === target.toLowerCase();
-  return false;
-}
-
-function isTypingTarget(el) {
-  if (!el) return false;
-  const tag = el.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
-  if (el.isContentEditable) return true;
   return false;
 }
 
@@ -444,13 +416,7 @@ function copyMonoResult() {
 /* ============================================================ *
  * TOAST
  * ============================================================ */
-let toastHandle = null;
-export function showToast(msg, kind = 'info') {
-  dom.toast.textContent = msg;
-  dom.toast.className = 'toast show ' + kind;
-  if (toastHandle) clearTimeout(toastHandle);
-  toastHandle = setTimeout(() => { dom.toast.classList.remove('show'); }, 2600);
-}
+export const showToast = createToast(dom.toast, 2600);
 
 /* ============================================================ *
  * EVENT WIRING
@@ -467,19 +433,14 @@ dom.drawerBackdrop.addEventListener('click', closeDrawer);
 /* API key single-form UX — one <form> at a time avoids Chrome's cross-form
    autofill confusion. The provider <select> mutates the (hidden) username
    value, so Chrome sees each provider as a distinct credential on submit. */
-const PROVIDER_META = {
-  openrouter: { label: 'OpenRouter', placeholder: 'sk-or-v1-…' },
-  mistral:    { label: 'Mistral',    placeholder: '…' },
-  anthropic:  { label: 'Anthropic',  placeholder: 'sk-ant-…' }
-};
+const KEY_PLACEHOLDERS = { openrouter: 'sk-or-v1-…', mistral: '…', anthropic: 'sk-ant-…' };
 
 function syncKeyUI(provider) {
-  const meta = PROVIDER_META[provider];
   const value = state.apiKeys[provider] || '';
   dom.keyUsername.value = `${provider}-api-key`;
   dom.keyInput.value = value;
-  dom.keyInput.placeholder = meta.placeholder;
-  dom.keySavedLabel.textContent = `✓ ${meta.label} key saved`;
+  dom.keyInput.placeholder = KEY_PLACEHOLDERS[provider];
+  dom.keySavedLabel.textContent = `✓ ${KEY_LABELS[provider]} key saved`;
   const isSaved = !!value;
   dom.keyForm.style.display = isSaved ? 'none' : '';
   dom.keySaved.hidden = !isSaved;
@@ -494,20 +455,11 @@ dom.keyProvider.addEventListener('change', () => {
 dom.keyForm.addEventListener('submit', (e) => {
   e.preventDefault();
   const provider = dom.keyProvider.value;
-  const label = PROVIDER_META[provider].label;
   const value = dom.keyInput.value.trim();
-  state.apiKeys[provider] = value;
-  saveState();
-  refreshAvailabilityUI();
-  if (value) {
-    // Signal to Chrome that submission succeeded: navigation + form hidden.
-    history.pushState({}, '', location.pathname);
-    syncKeyUI(provider);
-    showToast(`${label} key saved`, 'success');
-  } else {
-    syncKeyUI(provider);
-    showToast(`${label} key cleared`, 'info');
-  }
+  setApiKey(provider, value);
+  // Signal to Chrome that submission succeeded: navigation + form hidden.
+  if (value) history.pushState({}, '', location.pathname);
+  showToast(`${KEY_LABELS[provider]} key ${value ? 'saved' : 'cleared'}`, value ? 'success' : 'info');
 });
 
 dom.keyEditBtn.addEventListener('click', () => {
@@ -519,15 +471,14 @@ dom.keyEditBtn.addEventListener('click', () => {
 
 dom.keyClearBtn.addEventListener('click', () => {
   const provider = dom.keyProvider.value;
-  const label = PROVIDER_META[provider].label;
-  state.apiKeys[provider] = '';
-  saveState();
-  refreshAvailabilityUI();
-  syncKeyUI(provider);
-  showToast(`${label} key cleared`, 'info');
+  setApiKey(provider, '');
+  showToast(`${KEY_LABELS[provider]} key cleared`, 'info');
 });
 
-function refreshAvailabilityUI() {
+/* Saves a key and refreshes everything that depends on which keys exist. */
+function setApiKey(provider, value) {
+  state.apiKeys[provider] = value;
+  saveState();
   refreshPostProcessRoute();
   refreshModelList();
   refreshSelectedLabel();
@@ -537,6 +488,7 @@ function refreshAvailabilityUI() {
   if (!isRecording) {
     dom.sendBtn.disabled = !(recordedBlob && getModelsToRun().length > 0);
   }
+  syncKeyUI(provider);
 }
 dom.defaultPrompt.addEventListener('input', (e) => {
   state.defaultPrompt = e.target.value;
@@ -557,7 +509,7 @@ dom.vadEnabled.addEventListener('change', (e) => {
 export function refreshPostProcessUI() {
   dom.ppEnabled.checked = !!state.postProcessEnabled;
   dom.ppEnabledDrawer.checked = !!state.postProcessEnabled;
-  const tier = state.postProcessTier === 'custom' || PP_TIERS[state.postProcessTier] ? state.postProcessTier : DEFAULT_PP_TIER;
+  const tier = normalizeTier(state.postProcessTier);
   dom.ppTier.value = tier;
   dom.ppTierDrawer.value = tier;
   dom.ppCustom.hidden = tier !== 'custom';
@@ -573,9 +525,8 @@ dom.ppTierDrawer.addEventListener('change', (e) => setPostProcessTier(e.target.v
 dom.ppEffort.addEventListener('change', (e) => { state.postProcessEffort = e.target.value; saveState(); });
 /* Which route the AI cleanup will take, given the saved keys. */
 function refreshPostProcessRoute() {
-  if (!dom.ppRoute) return;
   const k = state.apiKeys;
-  const tier = state.postProcessTier;
+  const tier = normalizeTier(state.postProcessTier);
   const viaAnthropic = !!(k.anthropic || '').trim();
   const model = tier === 'custom'
     ? (viaAnthropic ? state.postProcessAnthropicModel : state.postProcessModel)
@@ -609,6 +560,14 @@ dom.ppPrompt.addEventListener('input', (e) => {
   state.postProcessPrompt = e.target.value.trim() ? e.target.value : DEFAULT_POSTPROCESS_PROMPT;
   saveState();
 });
+/* Free-text post-processing inputs ← state (not on every refresh, so an
+ * input the user just emptied isn't refilled while they type). */
+function fillPostProcessFields() {
+  dom.ppModel.value = state.postProcessModel || '';
+  dom.ppAnthropicModel.value = state.postProcessAnthropicModel || '';
+  dom.ppPrompt.value = state.postProcessPrompt || '';
+  dom.ppEffort.value = state.postProcessEffort || DEFAULT_PP_EFFORT;
+}
 dom.ppReset.addEventListener('click', () => {
   state.postProcessModel = DEFAULT_POSTPROCESS_MODEL;
   state.postProcessAnthropicModel = DEFAULT_ANTHROPIC_POSTPROCESS_MODEL;
@@ -616,11 +575,8 @@ dom.ppReset.addEventListener('click', () => {
   state.postProcessTier = DEFAULT_PP_TIER;
   state.postProcessEffort = DEFAULT_PP_EFFORT;
   saveState();
-  dom.ppEffort.value = state.postProcessEffort;
+  fillPostProcessFields();
   refreshPostProcessUI();
-  dom.ppModel.value = state.postProcessModel;
-  dom.ppAnthropicModel.value = state.postProcessAnthropicModel;
-  dom.ppPrompt.value = state.postProcessPrompt;
   showToast('AI post-processing reset to defaults', 'info');
 });
 dom.modelFilter.addEventListener('input', () => refreshModelList());
@@ -638,7 +594,7 @@ dom.drawerLangSelect.addEventListener('change', (e) => setLang(e.target.value));
 dom.sttHint.addEventListener('input', (e) => { state.sttPrompt = e.target.value; saveState(); });
 
 // Shortcut capture
-[dom.scRecord, dom.scCancel, dom.scSend, dom.scCopy, dom.scCleanup, dom.scSettings].forEach(input => {
+shortcutInputs.forEach(input => {
   input.addEventListener('focus', () => {
     document.querySelectorAll('.shortcut-input.capturing').forEach(x => x.classList.remove('capturing'));
     input.classList.add('capturing');

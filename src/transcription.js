@@ -1,9 +1,10 @@
-import { cachedResults, currentAudioId, hasFreshSuccess, recordedBlob, recordedDurationSec } from './audio.js';
-import { MODELS, estimateCost, isModelAvailable } from './shared/models.js';
+import { cachedResults, currentAudioId, hasFreshSuccess, inFlightModels, recordedBlob, recordedDurationSec, updateRecorderUI } from './audio.js';
+import { KEY_LABELS, estimateCost, isModelAvailable, selectedModels } from './shared/models.js';
 import { state } from './shared/state.js';
-import { dom, setCardCleaning, setCardError, setCardLoading, setCardResult, showToast } from './ui.js';
-import { postProcessTranscript, ppSettingsFromState } from './shared/postprocess.js';
+import { dom, findCard, setCardCleaning, setCardError, setCardLoading, setCardResult, showToast } from './ui.js';
+import { normalizeTier, postProcessTranscript, ppSettingsFromState } from './shared/postprocess.js';
 import { postOpenRouterTranscription } from './shared/openrouter.js';
+import { OPENROUTER_BASE, blobToBase64, fetchJson, openRouterHeaders } from './shared/http.js';
 import { blobToWav } from './shared/audio-codec.js';
 
 export function fmtCost(usd) {
@@ -16,7 +17,7 @@ export function fmtCost(usd) {
 export function refreshCostStrip() {
   const dur = recordedDurationSec || 0;
   dom.costStrip.innerHTML = '';
-  const sel = state.selectedModelIds.map(id => MODELS.find(m => m.id === id)).filter(Boolean);
+  const sel = selectedModels();
   const available = sel.filter(isModelAvailable);
   const blocked = sel.filter(m => !isModelAvailable(m));
 
@@ -54,7 +55,7 @@ function shortName(m) {
 }
 
 export function refreshSelectedLabel() {
-  const sel = state.selectedModelIds.map(id => MODELS.find(m => m.id === id)).filter(Boolean);
+  const sel = selectedModels();
   if (sel.length === 0) {
     dom.selectedLabel.textContent = '— No model selected —';
     return;
@@ -84,53 +85,18 @@ export function refreshSelectedLabel() {
 }
 
 export function refreshPromptRowVisibility() {
-  const hasMultimodal = state.selectedModelIds
-    .map(id => MODELS.find(m => m.id === id))
-    .filter(Boolean)
-    .some(m => m.endpoint === 'chat');
-  dom.promptRow.classList.toggle('show', hasMultimodal);
+  dom.promptRow.classList.toggle('show', selectedModels().some(m => m.endpoint === 'chat'));
 }
 
 /* ============================================================ *
- * API CALLS
+ * PROVIDER API CALLS
+ * Each takes the recording already encoded to WAV (OpenRouter's STT
+ * endpoint and Voxtral reject webm; WAV is accepted everywhere) and
+ * returns `{ text, usage }` or throws. Keys were checked by the caller.
  * ============================================================ */
-async function blobToBase64(blob) {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => {
-      const dataUrl = r.result;
-      const idx = dataUrl.indexOf(',');
-      resolve(dataUrl.substring(idx + 1));
-    };
-    r.onerror = reject;
-    r.readAsDataURL(blob);
-  });
-}
-
-function blobExtension(blob) {
-  const t = (blob.type || '').toLowerCase();
-  if (t.includes('webm')) return 'webm';
-  if (t.includes('ogg'))  return 'ogg';
-  if (t.includes('mp4'))  return 'mp4';
-  if (t.includes('wav'))  return 'wav';
-  return 'webm';
-}
-
-/* ============================================================ *
- * PROVIDER API CALLS (transcription endpoints)
- * Functions that hit each provider's HTTP API to transcribe a blob.
- * Each returns `{ text, costUsd }` or throws.
- * ============================================================ */
-/* OpenRouter STT dedicated endpoint — thin wrapper over
- * shared/openrouter.js. Kept on this signature so runTranscriptions
- * and the test surface stay unchanged. */
-async function transcribeOpenRouter(model, blob, lang) {
-  if (!state.apiKeys.openrouter) throw new Error('OpenRouter API key missing (Settings)');
-  // OpenRouter dedicated STT endpoint accepts a fixed list of formats and
-  // does NOT include webm. Encode the recorder's webm blob to WAV first.
-  const wavBlob = await blobToWav(blob);
+function transcribeOpenRouter(model, wav, lang) {
   return postOpenRouterTranscription({
-    blob: wavBlob,
+    blob: wav,
     modelId: model.id,
     language: lang,
     prompt: state.sttPrompt,
@@ -140,69 +106,46 @@ async function transcribeOpenRouter(model, blob, lang) {
 }
 
 /* OpenRouter chat completions (multimodal audio) */
-async function transcribeOpenRouterChat(model, blob, lang, prompt) {
-  if (!state.apiKeys.openrouter) throw new Error('OpenRouter API key missing (Settings)');
-  // Convert to WAV — Voxtral provider rejects webm; Gemini accepts both but WAV is safer
-  const wavBlob = await blobToWav(blob);
-  const b64 = await blobToBase64(wavBlob);
-  const userContent = [
-    { type: 'input_audio', input_audio: { data: b64, format: 'wav' } },
-    { type: 'text', text: prompt
-        + (lang ? `\n\n(Audio language: ${lang})` : '')
-        + ((state.sttPrompt || '').trim() ? `\n\n(Expected vocabulary / context: ${state.sttPrompt.trim()})` : '') }
-  ];
-  const body = {
-    model: model.id,
-    messages: [{ role: 'user', content: userContent }]
-  };
-  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+async function transcribeOpenRouterChat(model, wav, lang, prompt) {
+  const hint = (state.sttPrompt || '').trim();
+  const text = prompt
+    + (lang ? `\n\n(Audio language: ${lang})` : '')
+    + (hint ? `\n\n(Expected vocabulary / context: ${hint})` : '');
+  const json = await fetchJson(`${OPENROUTER_BASE}/chat/completions`, {
     method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${state.apiKeys.openrouter}`,
-      'Content-Type': 'application/json',
-      'HTTP-Referer': 'https://lescientifik.github.io/i_transcript/',
-      'X-OpenRouter-Title': 'i_transcript'
-    },
-    body: JSON.stringify(body)
-  });
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`OpenRouter ${res.status}: ${errText.substring(0, 250)}`);
-  }
-  const json = await res.json();
-  const text = json?.choices?.[0]?.message?.content || '';
-  return { text, usage: json.usage || null };
+    headers: openRouterHeaders(state.apiKeys.openrouter),
+    body: JSON.stringify({
+      model: model.id,
+      messages: [{ role: 'user', content: [
+        { type: 'input_audio', input_audio: { data: await blobToBase64(wav), format: 'wav' } },
+        { type: 'text', text }
+      ] }]
+    })
+  }, 'OpenRouter');
+  return { text: json?.choices?.[0]?.message?.content || '', usage: json.usage || null };
 }
 
 /* Mistral STT dedicated endpoint (multipart form-data, OpenAI-compatible) */
-async function transcribeMistral(model, blob, lang) {
-  if (!state.apiKeys.mistral) throw new Error('Mistral API key missing (Settings)');
-  // WAV is universally accepted; webm support varies
-  const wavBlob = await blobToWav(blob);
+async function transcribeMistral(model, wav, lang) {
   const fd = new FormData();
-  fd.append('file', wavBlob, 'audio.wav');
+  fd.append('file', wav, 'audio.wav');
   fd.append('model', model.id);
   if (lang) fd.append('language', lang);
-  const res = await fetch('https://api.mistral.ai/v1/audio/transcriptions', {
+  const json = await fetchJson('https://api.mistral.ai/v1/audio/transcriptions', {
     method: 'POST',
     headers: { 'Authorization': `Bearer ${state.apiKeys.mistral}` },
     body: fd
-  });
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Mistral ${res.status}: ${errText.substring(0, 250)}`);
-  }
-  const json = await res.json();
+  }, 'Mistral');
   return { text: json.text || '', usage: json.usage || null };
 }
 
-async function transcribeWith(model, blob, lang, prompt) {
+function transcribeWith(model, wav, lang, prompt) {
   if (model.provider === 'openrouter' && model.endpoint === 'transcription')
-    return transcribeOpenRouter(model, blob, lang);
+    return transcribeOpenRouter(model, wav, lang);
   if (model.provider === 'openrouter' && model.endpoint === 'chat')
-    return transcribeOpenRouterChat(model, blob, lang, prompt);
+    return transcribeOpenRouterChat(model, wav, lang, prompt);
   if (model.provider === 'mistral' && model.endpoint === 'transcription')
-    return transcribeMistral(model, blob, lang);
+    return transcribeMistral(model, wav, lang);
   throw new Error(`Unknown provider/endpoint combo for ${model.id}`);
 }
 
@@ -211,7 +154,7 @@ async function transcribeWith(model, blob, lang, prompt) {
  * ============================================================ */
 export async function runTranscriptions() {
   if (!recordedBlob) { showToast('No audio recorded', 'error'); return; }
-  const sel = state.selectedModelIds.map(id => MODELS.find(m => m.id === id)).filter(Boolean);
+  const sel = selectedModels();
   if (sel.length === 0) { showToast('No model selected', 'error'); return; }
 
   const lang = state.lang;
@@ -223,15 +166,15 @@ export async function runTranscriptions() {
   const runnable = [];
   for (const m of sel) {
     if (!isModelAvailable(m)) {
-      const keyName = m.requiredKey === 'openrouter' ? 'OpenRouter' : 'Mistral';
-      setCardError(m.id, `Disabled — missing ${keyName} API key. Open settings (,) to add it.`);
+      setCardError(m.id, `Disabled — missing ${KEY_LABELS[m.requiredKey]} API key. Open settings (,) to add it.`);
       continue;
     }
-    if (hasFreshSuccess(m.id)) continue; // already done for this audio
+    if (hasFreshSuccess(m.id) || inFlightModels.has(m.id)) continue; // done or running
     setCardLoading(m.id);
     runnable.push(m);
   }
   if (runnable.length === 0) {
+    if (sel.some(m => inFlightModels.has(m.id))) return; // still running
     const allDone = sel.every(m => isModelAvailable(m) && hasFreshSuccess(m.id));
     if (allDone) showToast('Already transcribed for this audio', 'info');
     else showToast('All selected models are disabled — add API keys', 'error');
@@ -239,15 +182,21 @@ export async function runTranscriptions() {
   }
 
   const postProcess = !!state.postProcessEnabled;
+  // Encode once for all models; a failure shows on every card.
+  const wavPromise = blobToWav(recordedBlob);
+  wavPromise.catch(() => {}); // handled per model below
+
+  runnable.forEach(m => inFlightModels.add(m.id));
+  updateRecorderUI(); // disables Send until something is runnable again
 
   // Run available ones in parallel
   await Promise.all(runnable.map(async (m) => {
     try {
-      const { text, usage } = await transcribeWith(m, recordedBlob, lang, prompt);
+      const { text, usage } = await transcribeWith(m, await wavPromise, lang, prompt);
       // Prefer the real cost reported by OpenRouter; fall back to our estimate.
-      let cost = typeof usage?.cost === 'number'
+      const cost = typeof usage?.cost === 'number'
         ? usage.cost
-        : estimateCost(m, dur, m.pricing.type === 'multimodal' ? (usage?.completion_tokens ?? null) : null);
+        : estimateCost(m, dur, usage?.completion_tokens ?? null);
       const raw = text || '';
       if (!postProcess || !raw.trim()) {
         setCardResult(m.id, raw || '— empty result —', cost, dur, { sttCost: cost });
@@ -257,6 +206,9 @@ export async function runTranscriptions() {
     } catch (err) {
       console.error(err);
       setCardError(m.id, err.message || String(err));
+    } finally {
+      inFlightModels.delete(m.id);
+      updateRecorderUI();
     }
   }));
 }
@@ -264,12 +216,8 @@ export async function runTranscriptions() {
 /* ============================================================ *
  * AI CLEANUP (after transcription, or on demand)
  * ============================================================ */
-export function ppTierShortLabel() {
-  return { haiku: 'Haiku', sonnet: 'Sonnet' }[state.postProcessTier] || 'custom model';
-}
-
 async function cleanupAndShow(modelId, source, { raw, sttCost, dur }) {
-  setCardCleaning(modelId, source, ppTierShortLabel());
+  setCardCleaning(modelId, source, { haiku: 'Haiku', sonnet: 'Sonnet' }[normalizeTier(state.postProcessTier)] || 'custom model');
   try {
     const pp = await postProcessTranscript({
       text: source,
@@ -295,8 +243,7 @@ export async function cleanupResult(modelId) {
     showToast('No transcript to clean up', 'error');
     return;
   }
-  const card = dom.resultsContainer.querySelector(`.card[data-model-id="${CSS.escape(modelId)}"]`);
-  if (card?.querySelector('.card-body.cleaning, .card-body.loading')) return;
+  if (findCard(modelId)?.querySelector('.card-body.cleaning, .card-body.loading')) return;
   const alreadyCleaned = !!c.ppLabel && c.raw != null;
   const source = alreadyCleaned ? c.raw : c.text;
   await cleanupAndShow(modelId, source, {

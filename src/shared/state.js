@@ -32,20 +32,24 @@ const DEFAULT_STATE = {
 
 export let state = loadState();
 
+// Another tab (main app or upload page) saved: reload so our next save
+// doesn't overwrite its changes with stale values.
+window.addEventListener('storage', (e) => {
+  if (e.key === STORAGE_KEY) Object.assign(state, loadState());
+});
+
 function loadState() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return JSON.parse(JSON.stringify(DEFAULT_STATE));
-    const parsed = JSON.parse(raw);
+    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
     return {
-      ...DEFAULT_STATE,
+      ...structuredClone(DEFAULT_STATE),
       ...parsed,
       apiKeys: { ...DEFAULT_STATE.apiKeys, ...(parsed.apiKeys || {}) },
       shortcuts: { ...DEFAULT_STATE.shortcuts, ...(parsed.shortcuts || {}) }
     };
   } catch (e) {
     console.warn('Failed to load state, using defaults', e);
-    return JSON.parse(JSON.stringify(DEFAULT_STATE));
+    return structuredClone(DEFAULT_STATE);
   }
 }
 
