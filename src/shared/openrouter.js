@@ -15,6 +15,8 @@
  * site.
  * ============================================================ */
 
+import { OPENROUTER_BASE, blobToBase64, fetchJson, openRouterHeaders } from './http.js';
+
 export const EXTENSION_TO_FORMAT = {
   '.wav':  'wav',
   '.mp3':  'mp3',
@@ -33,19 +35,6 @@ export function extensionToFormat(filename) {
   return EXTENSION_TO_FORMAT[ext] ?? null;
 }
 
-async function blobToBase64(blob) {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => {
-      const dataUrl = r.result;
-      const idx = dataUrl.indexOf(',');
-      resolve(dataUrl.substring(idx + 1));
-    };
-    r.onerror = reject;
-    r.readAsDataURL(blob);
-  });
-}
-
 /* Schema discovered from API: { model, input_audio: { data, format }, language? }
  * Body is JSON, NOT multipart form-data. */
 /* `language` (ISO-639-1) is normalized by OpenRouter for every STT provider.
@@ -60,21 +49,11 @@ export async function postOpenRouterTranscription({ blob, modelId, language, pro
   };
   if (language) body.language = language;
   if (prompt && prompt.trim()) body.prompt = prompt.trim();
-  const res = await fetch('https://openrouter.ai/api/v1/audio/transcriptions', {
+  const json = await fetchJson(`${OPENROUTER_BASE}/audio/transcriptions`, {
     method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-      'HTTP-Referer': 'https://lescientifik.github.io/i_transcript/',
-      'X-OpenRouter-Title': 'i_transcript'
-    },
+    headers: openRouterHeaders(apiKey),
     body: JSON.stringify(body),
     signal
-  });
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`OpenRouter ${res.status}: ${errText.substring(0, 250)}`);
-  }
-  const json = await res.json();
+  }, 'OpenRouter');
   return { text: json.text || '', usage: json.usage || null };
 }

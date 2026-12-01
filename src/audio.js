@@ -1,8 +1,8 @@
-import { MODELS, isModelAvailable } from './shared/models.js';
+import { isModelAvailable, selectedModels } from './shared/models.js';
 import { state } from './shared/state.js';
 import { refreshCostStrip, runTranscriptions } from './transcription.js';
 import { dom, renderResultsLayout, showToast } from './ui.js';
-import { blobToWav, trimWithVAD } from './shared/audio-codec.js';
+import { trimWithVAD } from './shared/audio-codec.js';
 
 /* ============================================================ *
  * RECORDING
@@ -30,9 +30,7 @@ export function hasFreshSuccess(modelId) {
 
 // Models that still need to be transcribed for the current audio.
 export function getModelsToRun() {
-  return state.selectedModelIds
-    .map(id => MODELS.find(m => m.id === id))
-    .filter(m => m && isModelAvailable(m) && !hasFreshSuccess(m.id));
+  return selectedModels().filter(m => isModelAvailable(m) && !hasFreshSuccess(m.id));
 }
 
 export async function startRecording() {

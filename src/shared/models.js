@@ -1,4 +1,5 @@
 import { state } from './state.js';
+import { fetchJson } from './http.js';
 
 /* ============================================================ *
  * MODELS CATALOG
@@ -108,9 +109,16 @@ export const MODELS = [
   }
 ];
 
+export const KEY_LABELS = { openrouter: 'OpenRouter', mistral: 'Mistral', anthropic: 'Anthropic' };
+
 export function isModelAvailable(model) {
   if (!model) return false;
   return !!(state.apiKeys[model.requiredKey] || '').trim();
+}
+
+/* Selected models, in selection order (unknown IDs skipped). */
+export function selectedModels() {
+  return state.selectedModelIds.map(id => MODELS.find(m => m.id === id)).filter(Boolean);
 }
 
 /* ============================================================ *
@@ -181,11 +189,9 @@ export function mergeRemoteModels(remote) {
   for (const r of remote) {
     const existing = MODELS.find(m => m.id === r.id && m.provider === 'openrouter');
     if (existing) {
-      // Refresh price only when the live data is a plain per-second price.
-      if (!existing.dynamic && r.pricing.type === 'per_second'
-          && existing.endpoint === 'transcription'
-          && existing.pricing.type !== 'multimodal'
-          && !['openai/gpt-4o-transcribe', 'openai/gpt-4o-mini-transcribe'].includes(existing.id)) {
+      // Curated: refresh only a per-second price with live per-second data
+      // (per-minute and multimodal prices are hand-maintained).
+      if (!existing.dynamic && r.pricing.type === 'per_second' && existing.pricing.type === 'per_second') {
         existing.pricing = r.pricing;
         existing.priceLabel = r.priceLabel;
       } else if (existing.dynamic) {
@@ -217,9 +223,7 @@ loadCachedRemote();
  * models added (0 on network failure — the curated list still works). */
 export async function refreshModelsFromOpenRouter({ signal } = {}) {
   try {
-    const res = await fetch(OR_TRANSCRIPTION_MODELS_URL, { signal });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const json = await res.json();
+    const json = await fetchJson(OR_TRANSCRIPTION_MODELS_URL, { signal }, 'OpenRouter models');
     const remote = (json?.data || [])
       .filter(m => (m.architecture?.output_modalities || []).includes('transcription'))
       .map(normalizeRemoteModel);
@@ -245,7 +249,6 @@ export function estimateCost(model, durationSec, completionTokens = null) {
   switch (p.type) {
     case 'per_second': return p.perSec * durationSec;
     case 'per_minute': return p.perMin * durMin;
-    case 'per_hour':   return p.perHour * (durationSec / 3600);
     case 'multimodal': {
       let audioCost = 0;
       if (p.audioPerSec)        audioCost = p.audioPerSec * durationSec;
