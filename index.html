@@ -54,10 +54,17 @@
           <option value="pt">Português</option>
           <option value="">— auto-detect —</option>
         </select>
-        <label class="pp-toggle" title="Fix spelling, grammar and punctuation with a small AI model after transcription">
-          <input type="checkbox" id="pp-enabled">
-          <span>✨ AI cleanup</span>
-        </label>
+        <div class="pp-row">
+          <label class="pp-toggle" title="Fix spelling, grammar and punctuation with AI right after transcription. Forgot it? Use “✨ clean up” on the result.">
+            <input type="checkbox" id="pp-enabled">
+            <span>✨ AI cleanup</span>
+          </label>
+          <select id="pp-tier" class="pp-tier-select" title="Cleanup model (latest version; details in settings)">
+            <option value="haiku">Haiku</option>
+            <option value="sonnet">Sonnet</option>
+            <option value="custom">Custom</option>
+          </select>
+        </div>
         <button id="send-btn" class="send-btn" disabled>
           <span>Transcribe</span>
           <span class="kbd" id="send-kbd">Enter</span>
@@ -163,19 +170,40 @@
         <input type="checkbox" id="pp-enabled-drawer">
         <span>Clean up the transcript with AI (spelling, grammar, punctuation)</span>
       </label>
+      <label for="pp-tier-drawer" style="font-size: 12.5px; color: var(--text-2); display: block; margin: 12px 0 6px">Model</label>
+      <div class="api-key-block">
+        <select id="pp-tier-drawer">
+          <option value="haiku">Haiku (latest) — fast &amp; cheap, recommended</option>
+          <option value="sonnet">Sonnet (latest) — better on long or messy dictations (~20× the price)</option>
+          <option value="custom">Custom model IDs…</option>
+        </select>
+      </div>
       <div class="pp-route" id="pp-route"></div>
-      <label for="pp-model" style="font-size: 12.5px; color: var(--text-2); display: block; margin: 12px 0 6px">Model via OpenRouter</label>
-      <input type="text" id="pp-model" autocomplete="off" spellcheck="false">
-      <label for="pp-anthropic-model" style="font-size: 12.5px; color: var(--text-2); display: block; margin: 12px 0 6px">Model via Anthropic API (used when an Anthropic key is saved)</label>
-      <input type="text" id="pp-anthropic-model" autocomplete="off" spellcheck="false">
+      <div id="pp-custom" hidden>
+        <label for="pp-model" style="font-size: 12.5px; color: var(--text-2); display: block; margin: 12px 0 6px">Model ID via OpenRouter</label>
+        <input type="text" id="pp-model" autocomplete="off" spellcheck="false">
+        <label for="pp-anthropic-model" style="font-size: 12.5px; color: var(--text-2); display: block; margin: 12px 0 6px">Model ID via Anthropic API (used when an Anthropic key is saved)</label>
+        <input type="text" id="pp-anthropic-model" autocomplete="off" spellcheck="false">
+      </div>
+      <label for="pp-effort" style="font-size: 12.5px; color: var(--text-2); display: block; margin: 12px 0 6px">Thinking effort</label>
+      <div class="api-key-block">
+        <select id="pp-effort">
+          <option value="low">Low — recommended (fast; thinks only if needed)</option>
+          <option value="medium">Medium</option>
+          <option value="high">High (slower, more tokens)</option>
+        </select>
+      </div>
       <label for="pp-prompt" style="font-size: 12.5px; color: var(--text-2); display: block; margin: 12px 0 6px">Instruction</label>
       <textarea id="pp-prompt" rows="6"></textarea>
       <button type="button" class="pp-reset-btn" id="pp-reset">Reset to defaults</button>
       <p class="help">
         Runs after transcription. The cleaned text is shown and copied (also in auto-copy mode);
-        the raw transcript stays available under each result. With an Anthropic key (API Keys →
-        Anthropic) the cleanup is billed on your Anthropic account; otherwise it goes through
-        OpenRouter, where <code>~anthropic/claude-haiku-latest</code> always points to the newest Claude Haiku.
+        the raw transcript stays available under each result. Forgot to tick the box? Click
+        <b>✨ clean up</b> on a result (or use the AI cleanup shortcut, <code>L</code> by default, with one model).
+        “Latest” is resolved per route: with an Anthropic key (API Keys → Anthropic), the newest
+        <code>claude-haiku-*</code> / <code>claude-sonnet-*</code> model your key can use (Anthropic Models API, checked daily),
+        billed on your Anthropic account; otherwise OpenRouter's <code>~anthropic/claude-haiku-latest</code> /
+        <code>~anthropic/claude-sonnet-latest</code> aliases.
       </p>
     </div>
 
@@ -232,6 +260,13 @@
           <span class="help-inline" style="display:block">Copies the single result to clipboard</span>
         </label>
         <input class="shortcut-input" id="sc-copy" data-action="copy" readonly>
+      </div>
+      <div class="shortcut-row">
+        <label>
+          AI cleanup (mono-model only)
+          <span class="help-inline" style="display:block">Cleans up the current result after the fact (or redoes it)</span>
+        </label>
+        <input class="shortcut-input" id="sc-cleanup" data-action="cleanup" readonly>
       </div>
       <div class="shortcut-row">
         <label>

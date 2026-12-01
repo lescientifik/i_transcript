@@ -80,17 +80,31 @@ pour dicter dans une autre application.
 ### Post-processing IA
 
 La case **✨ AI cleanup** (à côté du bouton Transcribe, aussi sur la page Upload) fait
-passer la transcription brute par un petit modèle de chat OpenRouter qui corrige
-l'orthographe, la grammaire et la ponctuation, sans reformuler. Le texte corrigé est
-affiché et copié (y compris en mode dictée) ; la transcription brute reste
-consultable sous chaque résultat.
+passer la transcription brute par un modèle Claude qui corrige l'orthographe, la
+grammaire et la ponctuation, sans reformuler. Le texte corrigé est affiché et copié
+(y compris en mode dictée) ; la transcription brute reste consultable sous chaque
+résultat, avec le modèle utilisé.
 
-- **Avec une clé Anthropic** : appel direct à l'API Anthropic, modèle `claude-haiku-5-5`.
-- **Sinon, via OpenRouter** : `~anthropic/claude-haiku-latest`, alias qui suit
-  toujours le dernier Claude Haiku.
+**Case oubliée ?** Chaque résultat a un bouton **✨ clean up** (raccourci `L` en
+mono-modèle, rebindable) ; sur la page Upload, bouton **✨ Clean up**. Une fois
+nettoyé, le bouton devient **redo cleanup** : il repart de la transcription brute,
+par exemple pour réessayer avec Sonnet.
 
-Les deux modèles et la consigne sont modifiables dans les paramètres (bouton
-**Reset to defaults** pour revenir aux valeurs d'origine).
+**Modèle** (petit sélecteur à côté de la case, ou settings → AI post-processing) :
+
+| Choix | Avec une clé Anthropic | Sinon (OpenRouter) |
+| ----- | ---------------------- | ------------------ |
+| Haiku (défaut) | dernier `claude-haiku-*` accessible à la clé (API Models d'Anthropic, vérifié une fois par jour ; repli `claude-haiku-5-5`) | `~anthropic/claude-haiku-latest` |
+| Sonnet | dernier `claude-sonnet-*` (repli `claude-sonnet-5-5`) | `~anthropic/claude-sonnet-latest` |
+| Custom | ID libre (settings) | ID libre (settings) |
+
+Haiku suffit pour de la correction ; Sonnet (~20× plus cher) peut aider sur des
+dictées longues ou très bruitées.
+
+**Thinking** : effort **low** par défaut sur les deux voies (thinking adaptatif : à ce
+niveau le modèle ne réfléchit que si nécessaire), modifiable en medium / high dans
+les paramètres. La consigne de correction est aussi modifiable (bouton **Reset to
+defaults**).
 
 ### Trim silences (Silero VAD)
 
@@ -106,6 +120,7 @@ centimes et limite les hallucinations de Whisper sur les passages muets.
 | Annuler l'enregistrement en cours     | `Z`               |
 | Lancer la transcription               | `Entrée`          |
 | Copier le résultat (mono-modèle)      | `K`               |
+| Nettoyage IA après coup (mono-modèle) | `L`               |
 | Ouvrir les paramètres                 | `,`               |
 
 Tout est rebindable dans **settings → Keyboard shortcuts** : clic sur le champ, puis

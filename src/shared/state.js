@@ -1,7 +1,7 @@
 /* ============================================================ *
  * STATE & LOCAL STORAGE
  * ============================================================ */
-import { DEFAULT_ANTHROPIC_POSTPROCESS_MODEL, DEFAULT_POSTPROCESS_MODEL, DEFAULT_POSTPROCESS_PROMPT } from './postprocess.js';
+import { DEFAULT_ANTHROPIC_POSTPROCESS_MODEL, DEFAULT_PP_EFFORT, DEFAULT_PP_TIER, DEFAULT_POSTPROCESS_MODEL, DEFAULT_POSTPROCESS_PROMPT } from './postprocess.js';
 
 const STORAGE_KEY = 'sttbench.v1';
 
@@ -15,6 +15,8 @@ const DEFAULT_STATE = {
   vadEnabled: false,
   sttPrompt: '',
   postProcessEnabled: false,
+  postProcessTier: DEFAULT_PP_TIER,      // 'haiku' | 'sonnet' | 'custom'
+  postProcessEffort: DEFAULT_PP_EFFORT,  // 'low' | 'medium' | 'high'
   postProcessModel: DEFAULT_POSTPROCESS_MODEL,
   postProcessAnthropicModel: DEFAULT_ANTHROPIC_POSTPROCESS_MODEL,
   postProcessPrompt: DEFAULT_POSTPROCESS_PROMPT,
@@ -23,6 +25,7 @@ const DEFAULT_STATE = {
     cancel: 'Z',
     send: 'Enter',
     copy: 'K',
+    cleanup: 'L',
     settings: ','
   }
 };

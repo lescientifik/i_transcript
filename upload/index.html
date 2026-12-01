@@ -47,10 +47,17 @@
       </div>
     </div>
 
-    <label class="pp-toggle upload-pp-row" title="Fix spelling, grammar and punctuation with a small AI model after transcription">
-      <input type="checkbox" id="pp-enabled">
-      <span>✨ AI cleanup (spelling, grammar, punctuation) — shared with “Record live”</span>
-    </label>
+    <div class="pp-row upload-pp-row">
+      <label class="pp-toggle" title="Fix spelling, grammar and punctuation with AI right after transcription. Forgot it? Use “✨ Clean up” on the result.">
+        <input type="checkbox" id="pp-enabled">
+        <span>✨ AI cleanup (spelling, grammar, punctuation)</span>
+      </label>
+      <select id="pp-tier" class="pp-tier-select" title="Cleanup model (latest version) — shared with “Record live”, details in its settings">
+        <option value="haiku">Haiku</option>
+        <option value="sonnet">Sonnet</option>
+        <option value="custom">Custom</option>
+      </select>
+    </div>
 
     <div class="upload-cost-strip" id="cost-strip" data-role="cost-strip" hidden></div>
 
@@ -95,6 +102,9 @@
               data-action="download">Download</button>
       <button id="btn-copy" class="icon-btn upload-btn-copy"
               data-action="copy">Copy</button>
+      <button id="btn-cleanup" class="icon-btn upload-btn-cleanup"
+              data-action="cleanup"
+              title="Fix spelling, grammar and punctuation of this transcript with AI">✨ Clean up</button>
     </div>
 
   </div>

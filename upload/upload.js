@@ -1,7 +1,7 @@
 import { state, saveState } from '../src/shared/state.js';
 import { decodeTo16kMono, trimWithVAD } from '../src/shared/audio-codec.js';
 import { MODELS, estimateCost, refreshModelsFromOpenRouter } from '../src/shared/models.js';
-import { postProcessTranscript } from '../src/shared/postprocess.js';
+import { PP_TIERS, postProcessTranscript, ppSettingsFromState } from '../src/shared/postprocess.js';
 import {
   extensionToFormat,
   EXTENSION_TO_FORMAT,
@@ -53,6 +53,8 @@ const btnDownload     = document.getElementById('btn-download');
 const btnCopy         = document.getElementById('btn-copy');
 const toastEl         = document.getElementById('toast');
 const ppCheckbox      = document.getElementById('pp-enabled');
+const ppTierSelect    = document.getElementById('pp-tier');
+const btnCleanup      = document.getElementById('btn-cleanup');
 const rawOutput       = document.getElementById('raw-output');
 const rawSummary      = document.getElementById('raw-summary');
 const rawText         = document.getElementById('raw-text');
@@ -376,6 +378,7 @@ function exitRunning() {
   resetBreadcrumb();
   stopChrono();
   refreshTranscribeEnabled();
+  refreshCleanupButton();
 }
 
 /* ---------- transcribe pipeline ---------- */
@@ -439,6 +442,7 @@ async function onTranscribeClick() {
     let text = raw;
     let ppError = null;
     let ppCost = 0;
+    let ppLabel = null;
 
     /* Phase 4 (optional) — AI cleanup */
     if (state.postProcessEnabled && raw.trim()) {
@@ -447,12 +451,11 @@ async function onTranscribeClick() {
         const pp = await postProcessTranscript({
           text: raw,
           keys: state.apiKeys,
-          openrouterModel: state.postProcessModel,
-          anthropicModel: state.postProcessAnthropicModel,
-          prompt: state.postProcessPrompt,
+          settings: ppSettingsFromState(state),
           signal: abortCtrl.signal
         });
         text = pp.text;
+        ppLabel = pp.label;
         if (pp.costUsd != null) ppCost = pp.costUsd;
       } catch (err) {
         if (err?.name === 'AbortError') throw err;
@@ -465,7 +468,7 @@ async function onTranscribeClick() {
     /* Atomic replace : <pre> ← new text, label cleared,
      * localStorage écrit en dernier. */
     transcriptPre.textContent = text;
-    renderRaw(raw !== text || ppError ? raw : null, ppError);
+    renderRaw(raw !== text || ppError ? raw : null, ppError, ppLabel);
     clearPreviousLabel();
     resultActions.hidden = false;
 
@@ -476,10 +479,12 @@ async function onTranscribeClick() {
     persistLastTranscript({
       text,
       raw: raw !== text ? raw : null,
+      ppLabel: raw !== text ? ppLabel : null,
       sourceName: file.name,
       modelId,
       lang,
       durationSec: selectedDurationSec,
+      sttCostUsd: transcriptionCost,
       costUsd: estimatedCostUsd,
       timestamp: Date.now()
     });
@@ -562,7 +567,7 @@ async function onCopyClick() {
 /* ---------- hydratation au load ---------- */
 
 /* Raw transcript (before AI cleanup), collapsed under the result. */
-function renderRaw(raw, ppError = null) {
+function renderRaw(raw, ppError = null, ppLabel = null) {
   if (!rawOutput) return;
   if (raw == null && !ppError) {
     rawOutput.hidden = true;
@@ -572,15 +577,62 @@ function renderRaw(raw, ppError = null) {
   rawOutput.hidden = false;
   rawSummary.textContent = ppError
     ? `⚠ AI cleanup failed — showing raw transcript (${ppError.substring(0, 120)})`
-    : 'raw transcript (before AI cleanup)';
+    : `raw transcript (before AI cleanup${ppLabel ? ' · ' + ppLabel : ''})`;
   rawText.textContent = ppError ? '' : raw;
+}
+
+/* "✨ Clean up" on the displayed transcript — for when the checkbox was
+ * forgotten, or to redo it with another model (a redo starts again from
+ * the raw transcript). */
+function refreshCleanupButton() {
+  if (!btnCleanup) return;
+  const last = loadUploadState().lastTranscript;
+  btnCleanup.textContent = last?.raw ? '✨ Redo cleanup' : '✨ Clean up';
+  btnCleanup.disabled = inFlight;
+}
+
+async function onCleanupClick() {
+  if (inFlight) return;
+  const last = loadUploadState().lastTranscript;
+  const source = last?.raw || currentTranscriptText();
+  if (!source.trim()) { showToast('No transcript to clean up', 'error'); return; }
+  inFlight = true;
+  clearError();
+  btnCleanup.disabled = true;
+  btnCleanup.textContent = '✨ Cleaning…';
+  refreshTranscribeEnabled();
+  try {
+    const pp = await postProcessTranscript({
+      text: source, keys: state.apiKeys, settings: ppSettingsFromState(state)
+    });
+    transcriptPre.textContent = pp.text;
+    renderRaw(source, null, pp.label);
+    if (last) {
+      const baseCost = last.sttCostUsd !== undefined ? last.sttCostUsd : last.costUsd;
+      persistLastTranscript({
+        ...last,
+        text: pp.text,
+        raw: source,
+        ppLabel: pp.label,
+        sttCostUsd: baseCost,
+        costUsd: baseCost == null ? null : baseCost + (pp.costUsd || 0)
+      });
+    }
+    showToast('Cleaned up ✓', 'success');
+  } catch (err) {
+    showError(`AI cleanup error: ${err?.message || err}`);
+  } finally {
+    inFlight = false;
+    refreshTranscribeEnabled();
+    refreshCleanupButton();
+  }
 }
 
 function hydrateFromLastTranscript() {
   const { lastTranscript } = loadUploadState();
   if (!lastTranscript || !lastTranscript.text) return;
   transcriptPre.textContent = lastTranscript.text;
-  renderRaw(lastTranscript.raw ?? null);
+  renderRaw(lastTranscript.raw ?? null, null, lastTranscript.ppLabel ?? null);
   resultActions.hidden = false;
   if (lastTranscript.sourceName) {
     showPreviousLabel(lastTranscript.sourceName);
@@ -782,6 +834,15 @@ function init() {
     refreshTranscribeEnabled();
   });
 
+  if (btnCleanup) btnCleanup.addEventListener('click', onCleanupClick);
+  if (ppTierSelect) {
+    ppTierSelect.value = state.postProcessTier === 'custom' || PP_TIERS[state.postProcessTier]
+      ? state.postProcessTier : 'haiku';
+    ppTierSelect.addEventListener('change', () => {
+      state.postProcessTier = ppTierSelect.value;
+      saveState();
+    });
+  }
   if (ppCheckbox) {
     ppCheckbox.checked = !!state.postProcessEnabled;
     ppCheckbox.addEventListener('change', () => {
@@ -791,6 +852,7 @@ function init() {
   }
 
   hydrateFromLastTranscript();
+  refreshCleanupButton();
   refreshTranscribeEnabled();
   maybeAutoOpenDrawer();
 

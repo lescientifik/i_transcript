@@ -1,8 +1,8 @@
-import { hasFreshSuccess, recordedBlob, recordedDurationSec } from './audio.js';
+import { cachedResults, currentAudioId, hasFreshSuccess, recordedBlob, recordedDurationSec } from './audio.js';
 import { MODELS, estimateCost, isModelAvailable } from './shared/models.js';
 import { state } from './shared/state.js';
 import { dom, setCardCleaning, setCardError, setCardLoading, setCardResult, showToast } from './ui.js';
-import { postProcessTranscript } from './shared/postprocess.js';
+import { postProcessTranscript, ppSettingsFromState } from './shared/postprocess.js';
 import { postOpenRouterTranscription } from './shared/openrouter.js';
 import { blobToWav } from './shared/audio-codec.js';
 
@@ -250,28 +250,58 @@ export async function runTranscriptions() {
         : estimateCost(m, dur, m.pricing.type === 'multimodal' ? (usage?.completion_tokens ?? null) : null);
       const raw = text || '';
       if (!postProcess || !raw.trim()) {
-        setCardResult(m.id, raw || '— empty result —', cost, dur);
+        setCardResult(m.id, raw || '— empty result —', cost, dur, { sttCost: cost });
         return;
       }
-      setCardCleaning(m.id, raw);
-      try {
-        const pp = await postProcessTranscript({
-          text: raw,
-          keys: state.apiKeys,
-          openrouterModel: state.postProcessModel,
-          anthropicModel: state.postProcessAnthropicModel,
-          prompt: state.postProcessPrompt
-        });
-        if (pp.costUsd != null && cost != null) cost += pp.costUsd;
-        setCardResult(m.id, pp.text, cost, dur, { raw });
-      } catch (ppErr) {
-        console.error(ppErr);
-        setCardResult(m.id, raw, cost, dur, { raw, ppError: ppErr.message || String(ppErr) });
-        showToast('AI cleanup failed — raw transcript kept', 'error');
-      }
+      await cleanupAndShow(m.id, raw, { raw, sttCost: cost, dur });
     } catch (err) {
       console.error(err);
       setCardError(m.id, err.message || String(err));
     }
   }));
+}
+
+/* ============================================================ *
+ * AI CLEANUP (after transcription, or on demand)
+ * ============================================================ */
+export function ppTierShortLabel() {
+  return { haiku: 'Haiku', sonnet: 'Sonnet' }[state.postProcessTier] || 'custom model';
+}
+
+async function cleanupAndShow(modelId, source, { raw, sttCost, dur }) {
+  setCardCleaning(modelId, source, ppTierShortLabel());
+  try {
+    const pp = await postProcessTranscript({
+      text: source,
+      keys: state.apiKeys,
+      settings: ppSettingsFromState(state)
+    });
+    const cost = sttCost != null && pp.costUsd != null ? sttCost + pp.costUsd : sttCost;
+    setCardResult(modelId, pp.text, cost, dur, { raw, sttCost, ppLabel: pp.label });
+  } catch (ppErr) {
+    console.error(ppErr);
+    setCardResult(modelId, source, sttCost, dur, { raw, sttCost, ppError: ppErr.message || String(ppErr) });
+    showToast('AI cleanup failed — raw transcript kept', 'error');
+  }
+}
+
+/* "✨ clean up" on an existing result — for when the checkbox was
+ * forgotten, or to redo it with another model. First cleanup works on
+ * the text as displayed (manual edits included); a redo starts again
+ * from the raw transcript. */
+export async function cleanupResult(modelId) {
+  const c = cachedResults[modelId];
+  if (!c || c.audioId !== currentAudioId || c.text == null || c.text.startsWith('— ')) {
+    showToast('No transcript to clean up', 'error');
+    return;
+  }
+  const card = dom.resultsContainer.querySelector(`.card[data-model-id="${CSS.escape(modelId)}"]`);
+  if (card?.querySelector('.card-body.cleaning, .card-body.loading')) return;
+  const alreadyCleaned = !!c.ppLabel && c.raw != null;
+  const source = alreadyCleaned ? c.raw : c.text;
+  await cleanupAndShow(modelId, source, {
+    raw: source,
+    sttCost: c.sttCost !== undefined ? c.sttCost : c.costUsd,
+    dur: c.durationSec
+  });
 }

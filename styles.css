@@ -804,3 +804,12 @@ input.vh {
 }
 .upload-raw .card-raw-text { margin-top: 8px; }
 .pp-route { margin-top: 10px; font-size: 12px; color: var(--accent-2); }
+.pp-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rec-actions select.pp-tier-select,
+.upload-pp-row select.pp-tier-select {
+  height: 26px; padding: 0 6px; font-size: 12px; border-radius: 5px;
+  background: var(--bg-3); border: 1px solid var(--border); color: var(--text-2);
+}
+.card-foot button:disabled { opacity: 0.4; cursor: not-allowed; }
+.card-foot button:disabled:hover { color: var(--text-2); border-color: var(--border); background: transparent; }
+#pp-custom[hidden] { display: none; }
