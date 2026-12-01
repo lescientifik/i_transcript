@@ -208,8 +208,10 @@ async function onFileSelected(file) {
 
   try {
     const samples = await decodeTo16kMono(file);
+    if (selectedFile !== file) return; // another file was picked meanwhile
     selectedDurationSec = samples.length / 16000;
   } catch (err) {
+    if (selectedFile !== file) return;
     console.error('[upload] decode failed', err);
     rejectFile(`Could not decode this audio file: ${err.message || err}`);
     return;
@@ -341,10 +343,11 @@ async function onTranscribeClick() {
         ppLabel = pp.label;
         if (pp.costUsd != null) ppCost = pp.costUsd;
       } catch (err) {
-        if (err?.name === 'AbortError') throw err;
-        console.error('[upload] post-processing failed', err);
-        ppError = err?.message || String(err);
-        showToast('AI cleanup failed — raw transcript kept', 'error');
+        // Cancelled or failed: keep the (already paid) raw transcript.
+        const aborted = err?.name === 'AbortError';
+        if (!aborted) console.error('[upload] post-processing failed', err);
+        ppError = aborted ? 'cancelled' : err?.message || String(err);
+        showToast(`AI cleanup ${aborted ? 'cancelled' : 'failed'} — raw transcript kept`, aborted ? 'info' : 'error');
       }
     }
 

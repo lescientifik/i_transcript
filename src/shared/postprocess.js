@@ -65,7 +65,7 @@ export const DEFAULT_POSTPROCESS_PROMPT =
 
 const anthropicHeaders = (apiKey) => ({
   'x-api-key': apiKey,
-  'anthropic-version': '2026-10-21',
+  'anthropic-version': '2023-06-01',
   'anthropic-dangerous-direct-browser-access': 'true'
 });
 
@@ -105,7 +105,9 @@ function readLatestCache() {
 export async function resolveAnthropicLatest(apiKey, tier, { signal } = {}) {
   const fallback = PP_TIERS[tier]?.anthropicFallback || DEFAULT_ANTHROPIC_POSTPROCESS_MODEL;
   const cached = readLatestCache();
-  if (cached && Date.now() - cached.fetchedAt < LATEST_TTL_MS && cached.models?.[tier]) {
+  // Keyed by the key's tail: another key may not have access to the same models.
+  const keyTail = apiKey.slice(-8);
+  if (cached && cached.keyTail === keyTail && Date.now() - cached.fetchedAt < LATEST_TTL_MS && cached.models?.[tier]) {
     return cached.models[tier];
   }
   try {
@@ -119,7 +121,7 @@ export async function resolveAnthropicLatest(apiKey, tier, { signal } = {}) {
         .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
       if (best) models[t] = best.id;
     }
-    try { localStorage.setItem(LATEST_CACHE_KEY, JSON.stringify({ fetchedAt: Date.now(), models })); } catch {}
+    try { localStorage.setItem(LATEST_CACHE_KEY, JSON.stringify({ fetchedAt: Date.now(), keyTail, models })); } catch {}
     return models[tier] || fallback;
   } catch (err) {
     if (err?.name === 'AbortError') throw err;
@@ -145,6 +147,9 @@ async function viaOpenRouter({ text, apiKey, model, prompt, effort, signal }) {
     }),
     signal
   }, 'Post-processing (OpenRouter)');
+  if (json?.choices?.[0]?.finish_reason === 'length') {
+    throw new Error('Post-processing (OpenRouter): output truncated (transcript too long)');
+  }
   let out = json?.choices?.[0]?.message?.content || '';
   if (Array.isArray(out)) out = out.map(p => p?.text || '').join('');
   const cost = json?.usage?.cost;
@@ -171,6 +176,7 @@ async function viaAnthropic({ text, apiKey, model, prompt, effort, signal }) {
     signal
   }, 'Post-processing (Anthropic)');
   if (json.stop_reason === 'refusal') throw new Error('Post-processing (Anthropic): request declined');
+  if (json.stop_reason === 'max_tokens') throw new Error('Post-processing (Anthropic): output truncated (transcript too long)');
   const out = (json.content || [])
     .filter(b => b.type === 'text')
     .map(b => b.text)

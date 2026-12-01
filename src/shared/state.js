@@ -32,6 +32,12 @@ const DEFAULT_STATE = {
 
 export let state = loadState();
 
+// Another tab (main app or upload page) saved: reload so our next save
+// doesn't overwrite its changes with stale values.
+window.addEventListener('storage', (e) => {
+  if (e.key === STORAGE_KEY) Object.assign(state, loadState());
+});
+
 function loadState() {
   try {
     const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');

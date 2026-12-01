@@ -19,6 +19,8 @@ let cancelRequested = false;
 // Successful entries also gate the Send button (no re-charging on unchanged audio).
 export let currentAudioId = null;
 export const cachedResults = {}; // modelId -> { audioId, text?, costUsd?, durationSec?, error? }
+// Models with a transcription (or its cleanup) in progress — not re-sent.
+export const inFlightModels = new Set();
 // Original (pre-VAD) duration so we can show "X → Y" savings in the UI.
 let originalDurationSec = 0;
 
@@ -30,7 +32,7 @@ export function hasFreshSuccess(modelId) {
 
 // Models that still need to be transcribed for the current audio.
 export function getModelsToRun() {
-  return selectedModels().filter(m => isModelAvailable(m) && !hasFreshSuccess(m.id));
+  return selectedModels().filter(m => isModelAvailable(m) && !hasFreshSuccess(m.id) && !inFlightModels.has(m.id));
 }
 
 export async function startRecording() {

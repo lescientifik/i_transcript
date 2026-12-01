@@ -1,8 +1,8 @@
-import { cachedResults, currentAudioId, hasFreshSuccess, recordedBlob, recordedDurationSec } from './audio.js';
+import { cachedResults, currentAudioId, hasFreshSuccess, inFlightModels, recordedBlob, recordedDurationSec, updateRecorderUI } from './audio.js';
 import { KEY_LABELS, estimateCost, isModelAvailable, selectedModels } from './shared/models.js';
 import { state } from './shared/state.js';
 import { dom, findCard, setCardCleaning, setCardError, setCardLoading, setCardResult, showToast } from './ui.js';
-import { postProcessTranscript, ppSettingsFromState } from './shared/postprocess.js';
+import { normalizeTier, postProcessTranscript, ppSettingsFromState } from './shared/postprocess.js';
 import { postOpenRouterTranscription } from './shared/openrouter.js';
 import { OPENROUTER_BASE, blobToBase64, fetchJson, openRouterHeaders } from './shared/http.js';
 import { blobToWav } from './shared/audio-codec.js';
@@ -169,11 +169,12 @@ export async function runTranscriptions() {
       setCardError(m.id, `Disabled — missing ${KEY_LABELS[m.requiredKey]} API key. Open settings (,) to add it.`);
       continue;
     }
-    if (hasFreshSuccess(m.id)) continue; // already done for this audio
+    if (hasFreshSuccess(m.id) || inFlightModels.has(m.id)) continue; // done or running
     setCardLoading(m.id);
     runnable.push(m);
   }
   if (runnable.length === 0) {
+    if (sel.some(m => inFlightModels.has(m.id))) return; // still running
     const allDone = sel.every(m => isModelAvailable(m) && hasFreshSuccess(m.id));
     if (allDone) showToast('Already transcribed for this audio', 'info');
     else showToast('All selected models are disabled — add API keys', 'error');
@@ -184,6 +185,9 @@ export async function runTranscriptions() {
   // Encode once for all models; a failure shows on every card.
   const wavPromise = blobToWav(recordedBlob);
   wavPromise.catch(() => {}); // handled per model below
+
+  runnable.forEach(m => inFlightModels.add(m.id));
+  updateRecorderUI(); // disables Send until something is runnable again
 
   // Run available ones in parallel
   await Promise.all(runnable.map(async (m) => {
@@ -202,6 +206,9 @@ export async function runTranscriptions() {
     } catch (err) {
       console.error(err);
       setCardError(m.id, err.message || String(err));
+    } finally {
+      inFlightModels.delete(m.id);
+      updateRecorderUI();
     }
   }));
 }
@@ -210,7 +217,7 @@ export async function runTranscriptions() {
  * AI CLEANUP (after transcription, or on demand)
  * ============================================================ */
 async function cleanupAndShow(modelId, source, { raw, sttCost, dur }) {
-  setCardCleaning(modelId, source, { haiku: 'Haiku', sonnet: 'Sonnet' }[state.postProcessTier] || 'custom model');
+  setCardCleaning(modelId, source, { haiku: 'Haiku', sonnet: 'Sonnet' }[normalizeTier(state.postProcessTier)] || 'custom model');
   try {
     const pp = await postProcessTranscript({
       text: source,
