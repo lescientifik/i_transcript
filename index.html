@@ -93,6 +93,7 @@
         <select id="key-provider" style="margin-bottom: 10px">
           <option value="openrouter">OpenRouter</option>
           <option value="mistral">Mistral</option>
+          <option value="anthropic">Anthropic (optional, AI cleanup only)</option>
         </select>
 
         <form method="post" action="#" class="api-key-form" id="key-form">
@@ -120,6 +121,25 @@
     </div>
 
     <div class="drawer-section">
+      <h3>Transcription</h3>
+      <label for="drawer-lang-select" style="font-size: 12.5px; color: var(--text-2); display: block; margin-bottom: 6px">Default language</label>
+      <div class="api-key-block"><select id="drawer-lang-select"></select></div>
+      <p class="help">
+        Sent as <code>language</code> to every OpenRouter and Mistral model (OpenRouter maps it for each
+        provider); added to the prompt for multimodal models. Same setting as the selector next to
+        Transcribe. Forcing the language avoids wrong auto-detection on short dictations.
+      </p>
+      <label for="stt-hint" style="font-size: 12.5px; color: var(--text-2); display: block; margin: 12px 0 6px">Vocabulary hint</label>
+      <textarea id="stt-hint" rows="2" placeholder="Pierre Dupont, OpenRouter, …"></textarea>
+      <p class="help">
+        Optional names, jargon or context (e.g. “Pierre Dupont, OpenRouter, CHU de Lyon”). Sent as
+        <code>prompt</code>: used by OpenAI (Whisper, GPT Transcribe), Groq, Together, Qwen and AssemblyAI
+        models; other models ignore it. Also added to the multimodal prompt. Note: with a hint,
+        AssemblyAI may bill its prompted rate and ignore the language setting.
+      </p>
+    </div>
+
+    <div class="drawer-section">
       <h3>Models</h3>
       <input type="text" id="model-filter" class="model-filter" placeholder="Filter models (name, id, provider)…" autocomplete="off">
       <div class="model-list" id="model-list"></div>
@@ -143,15 +163,19 @@
         <input type="checkbox" id="pp-enabled-drawer">
         <span>Clean up the transcript with AI (spelling, grammar, punctuation)</span>
       </label>
-      <label for="pp-model" style="font-size: 12.5px; color: var(--text-2); display: block; margin: 12px 0 6px">OpenRouter model</label>
+      <div class="pp-route" id="pp-route"></div>
+      <label for="pp-model" style="font-size: 12.5px; color: var(--text-2); display: block; margin: 12px 0 6px">Model via OpenRouter</label>
       <input type="text" id="pp-model" autocomplete="off" spellcheck="false">
+      <label for="pp-anthropic-model" style="font-size: 12.5px; color: var(--text-2); display: block; margin: 12px 0 6px">Model via Anthropic API (used when an Anthropic key is saved)</label>
+      <input type="text" id="pp-anthropic-model" autocomplete="off" spellcheck="false">
       <label for="pp-prompt" style="font-size: 12.5px; color: var(--text-2); display: block; margin: 12px 0 6px">Instruction</label>
       <textarea id="pp-prompt" rows="6"></textarea>
       <button type="button" class="pp-reset-btn" id="pp-reset">Reset to defaults</button>
       <p class="help">
         Runs after transcription. The cleaned text is shown and copied (also in auto-copy mode);
-        the raw transcript stays available under each result. Default model
-        <code>~anthropic/claude-haiku-latest</code> always points to the newest Claude Haiku.
+        the raw transcript stays available under each result. With an Anthropic key (API Keys →
+        Anthropic) the cleanup is billed on your Anthropic account; otherwise it goes through
+        OpenRouter, where <code>~anthropic/claude-haiku-latest</code> always points to the newest Claude Haiku.
       </p>
     </div>
 

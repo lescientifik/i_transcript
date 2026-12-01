@@ -3,7 +3,7 @@ import { MODELS, isModelAvailable } from './shared/models.js';
 import { saveState, state } from './shared/state.js';
 import { fmtCost, refreshCostStrip, refreshPromptRowVisibility, refreshSelectedLabel, runTranscriptions } from './transcription.js';
 import { getVad } from './shared/audio-codec.js';
-import { DEFAULT_POSTPROCESS_MODEL, DEFAULT_POSTPROCESS_PROMPT } from './shared/postprocess.js';
+import { DEFAULT_ANTHROPIC_POSTPROCESS_MODEL, DEFAULT_POSTPROCESS_MODEL, DEFAULT_POSTPROCESS_PROMPT } from './shared/postprocess.js';
 
 /* ============================================================ *
  * DOM REFS
@@ -41,9 +41,13 @@ export const dom = {
   ppEnabled: $('pp-enabled'),
   ppEnabledDrawer: $('pp-enabled-drawer'),
   ppModel: $('pp-model'),
+  ppAnthropicModel: $('pp-anthropic-model'),
+  ppRoute: $('pp-route'),
   ppPrompt: $('pp-prompt'),
   ppReset: $('pp-reset'),
   modelFilter: $('model-filter'),
+  drawerLangSelect: $('drawer-lang-select'),
+  sttHint: $('stt-hint'),
   modelCatalogStatus: $('model-catalog-status'),
   scRecord: $('sc-record'),
   scCancel: $('sc-cancel'),
@@ -239,7 +243,11 @@ export function openDrawer() {
   dom.autoRunCopy.checked = !!state.autoRunCopy;
   dom.vadEnabled.checked = !!state.vadEnabled;
   dom.ppEnabledDrawer.checked = !!state.postProcessEnabled;
+  dom.drawerLangSelect.value = state.lang;
+  dom.sttHint.value = state.sttPrompt || '';
   dom.ppModel.value = state.postProcessModel || '';
+  dom.ppAnthropicModel.value = state.postProcessAnthropicModel || '';
+  refreshPostProcessRoute();
   dom.ppPrompt.value = state.postProcessPrompt || '';
   dom.scRecord.value = state.shortcuts.record;
   dom.scCancel.value = state.shortcuts.cancel;
@@ -438,7 +446,8 @@ dom.drawerBackdrop.addEventListener('click', closeDrawer);
    value, so Chrome sees each provider as a distinct credential on submit. */
 const PROVIDER_META = {
   openrouter: { label: 'OpenRouter', placeholder: 'sk-or-v1-…' },
-  mistral:    { label: 'Mistral',    placeholder: '…' }
+  mistral:    { label: 'Mistral',    placeholder: '…' },
+  anthropic:  { label: 'Anthropic',  placeholder: 'sk-ant-…' }
 };
 
 function syncKeyUI(provider) {
@@ -496,6 +505,7 @@ dom.keyClearBtn.addEventListener('click', () => {
 });
 
 function refreshAvailabilityUI() {
+  refreshPostProcessRoute();
   refreshModelList();
   refreshSelectedLabel();
   refreshCostStrip();
@@ -525,6 +535,16 @@ export function refreshPostProcessUI() {
   dom.ppEnabled.checked = !!state.postProcessEnabled;
   dom.ppEnabledDrawer.checked = !!state.postProcessEnabled;
 }
+/* Which route the AI cleanup will take, given the saved keys. */
+function refreshPostProcessRoute() {
+  if (!dom.ppRoute) return;
+  const k = state.apiKeys;
+  dom.ppRoute.textContent = (k.anthropic || '').trim()
+    ? '→ Uses your Anthropic key (direct API, no OpenRouter credits).'
+    : (k.openrouter || '').trim()
+      ? '→ Uses OpenRouter credits. Add an Anthropic key to use your own instead.'
+      : '→ Needs an OpenRouter or Anthropic key.';
+}
 function setPostProcessEnabled(on) {
   state.postProcessEnabled = !!on;
   saveState();
@@ -536,21 +556,37 @@ dom.ppModel.addEventListener('input', (e) => {
   state.postProcessModel = e.target.value.trim() || DEFAULT_POSTPROCESS_MODEL;
   saveState();
 });
+dom.ppAnthropicModel.addEventListener('input', (e) => {
+  state.postProcessAnthropicModel = e.target.value.trim() || DEFAULT_ANTHROPIC_POSTPROCESS_MODEL;
+  saveState();
+});
 dom.ppPrompt.addEventListener('input', (e) => {
   state.postProcessPrompt = e.target.value.trim() ? e.target.value : DEFAULT_POSTPROCESS_PROMPT;
   saveState();
 });
 dom.ppReset.addEventListener('click', () => {
   state.postProcessModel = DEFAULT_POSTPROCESS_MODEL;
+  state.postProcessAnthropicModel = DEFAULT_ANTHROPIC_POSTPROCESS_MODEL;
   state.postProcessPrompt = DEFAULT_POSTPROCESS_PROMPT;
   saveState();
   dom.ppModel.value = state.postProcessModel;
+  dom.ppAnthropicModel.value = state.postProcessAnthropicModel;
   dom.ppPrompt.value = state.postProcessPrompt;
   showToast('AI post-processing reset to defaults', 'info');
 });
 dom.modelFilter.addEventListener('input', () => refreshModelList());
 
-dom.langSelect.addEventListener('change', (e) => { state.lang = e.target.value; saveState(); });
+// Language: one setting, two selectors (recorder row + drawer).
+dom.drawerLangSelect.innerHTML = dom.langSelect.innerHTML;
+function setLang(value) {
+  state.lang = value;
+  saveState();
+  dom.langSelect.value = value;
+  dom.drawerLangSelect.value = value;
+}
+dom.langSelect.addEventListener('change', (e) => setLang(e.target.value));
+dom.drawerLangSelect.addEventListener('change', (e) => setLang(e.target.value));
+dom.sttHint.addEventListener('input', (e) => { state.sttPrompt = e.target.value; saveState(); });
 
 // Shortcut capture
 [dom.scRecord, dom.scSend, dom.scCopy, dom.scSettings].forEach(input => {

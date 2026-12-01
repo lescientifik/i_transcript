@@ -1,20 +1,22 @@
 /* ============================================================ *
  * STATE & LOCAL STORAGE
  * ============================================================ */
-import { DEFAULT_POSTPROCESS_MODEL, DEFAULT_POSTPROCESS_PROMPT } from './postprocess.js';
+import { DEFAULT_ANTHROPIC_POSTPROCESS_MODEL, DEFAULT_POSTPROCESS_MODEL, DEFAULT_POSTPROCESS_PROMPT } from './postprocess.js';
 
 const STORAGE_KEY = 'sttbench.v1';
 
 const DEFAULT_STATE = {
-  apiKeys: { openrouter: '', mistral: '' },
+  apiKeys: { openrouter: '', mistral: '', anthropic: '' },
   lastKeyProvider: 'openrouter',
   selectedModelIds: ['openai/whisper-large-v3-turbo'],
   lang: 'fr',
   defaultPrompt: 'Transcris cet audio mot à mot. Réponds uniquement avec la transcription, sans aucun commentaire.',
   autoRunCopy: false,
   vadEnabled: false,
+  sttPrompt: '',
   postProcessEnabled: false,
   postProcessModel: DEFAULT_POSTPROCESS_MODEL,
+  postProcessAnthropicModel: DEFAULT_ANTHROPIC_POSTPROCESS_MODEL,
   postProcessPrompt: DEFAULT_POSTPROCESS_PROMPT,
   shortcuts: {
     record: 'F',

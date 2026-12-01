@@ -16,26 +16,25 @@ export const MODELS = [
     provider: 'openrouter', requiredKey: 'openrouter',
     endpoint: 'transcription',
     name: 'Whisper Large V3 Turbo',
-    priceLabel: '$0.04 / hour',
-    pricing: { type: 'per_hour', perHour: 0.04 },
-    tags: ['STT dédié', 'Groq']
+    // Static fallback = OpenRouter's cheapest-provider price (Dec 2026);
+    // refreshed from the live catalog at startup.
+    ...pricingFromOpenRouter({ prompt: '0.00000333', completion: '0' }),
+    tags: ['STT dédié', 'default']
   },
   {
     id: 'openai/whisper-large-v3',
     provider: 'openrouter', requiredKey: 'openrouter',
     endpoint: 'transcription',
     name: 'Whisper Large V3',
-    priceLabel: '$0.111 / hour',
-    pricing: { type: 'per_hour', perHour: 0.111 },
-    tags: ['STT dédié', 'Groq']
+    ...pricingFromOpenRouter({ prompt: '0.0000075', completion: '0' }),
+    tags: ['STT dédié']
   },
   {
     id: 'openai/whisper-1',
     provider: 'openrouter', requiredKey: 'openrouter',
     endpoint: 'transcription',
     name: 'Whisper 1',
-    priceLabel: '$0.006 / minute',
-    pricing: { type: 'per_minute', perMin: 0.006 },
+    ...pricingFromOpenRouter({ prompt: '0.0001', completion: '0' }),
     tags: ['STT dédié']
   },
   {
@@ -138,7 +137,9 @@ function fmtUsd(v) {
   return '$' + Number(v.toPrecision(2)).toString();
 }
 
-/* Turns OpenRouter's `pricing` object into our pricing shape.
+/* Turns OpenRouter's `pricing` object into our pricing shape (cost
+ * estimates use the cheapest-provider price; the real cost from the
+ * response's `usage.cost` replaces it after each run).
  * For audio->transcription models with completion = 0, `prompt` is the
  * price per second of audio (e.g. whisper-1: 0.0001 = $0.006/min).
  * Token-priced models (completion > 0) and odd values (> $0.01/s) have
@@ -150,7 +151,9 @@ export function pricingFromOpenRouter(orPricing) {
   if (Number.isFinite(prompt) && prompt >= 0 && prompt <= 0.01 && !(completion > 0)) {
     return {
       pricing: { type: 'per_second', perSec: prompt },
-      priceLabel: prompt === 0 ? 'free' : `${fmtUsd(prompt * 60)} / min · ${fmtUsd(prompt * 3600)} / hour`
+      // OpenRouter's model-level price is its cheapest provider; routing may
+      // pick a pricier one (e.g. Whisper Turbo: $0.012/h DeepInfra, $0.04/h Groq).
+      priceLabel: prompt === 0 ? 'free' : `from ${fmtUsd(prompt * 60)} / min · ${fmtUsd(prompt * 3600)} / hour`
     };
   }
   return { pricing: { type: 'unknown' }, priceLabel: 'token-based (see OpenRouter)' };

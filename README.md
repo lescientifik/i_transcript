@@ -1,16 +1,20 @@
 # STT Bench — i_transcript
 
 Webapp 100 % navigateur pour enregistrer la voix et comparer côte à côte les
-transcriptions de plusieurs modèles speech-to-text (Whisper, Voxtral, Gemini, GPT-4o…).
+transcriptions de plusieurs modèles speech-to-text (Whisper, Voxtral, Scribe, Nova, GPT Transcribe…),
+avec un nettoyage IA optionnel (orthographe, ponctuation) pour dicter des mails.
 L'audio part directement du navigateur vers les APIs choisies ; les clés vivent dans le
 `localStorage` local, aucun backend intermédiaire.
 
 Site : https://lescientifik.github.io/i_transcript/
 
 > **Ordre de grandeur** : avec **10 $ de crédits OpenRouter** et en utilisant
-> exclusivement **Whisper Large V3 Turbo** (0,04 $/heure côté provider + 5,5 %
-> de frais OpenRouter), on transcrit environ **237 heures d'audio** — soit
-> près de **10 jours** non-stop.
+> exclusivement **Whisper Large V3 Turbo** (+ 5,5 % de frais OpenRouter), on
+> transcrit entre **~237 heures** (provider Groq, 0,04 $/h) et **~790 heures**
+> (provider DeepInfra, 0,012 $/h) d'audio, selon le provider vers lequel
+> OpenRouter route la requête. Le coût réel de chaque transcription s'affiche
+> dans l'app. Le post-processing IA (Haiku) ajoute une fraction de centime par
+> dictée.
 
 ## Clé API OpenRouter
 
@@ -34,6 +38,19 @@ sous une seule clé.
    est très limitée.
 6. Dans l'app, ouvrir les paramètres (touche `,`), section **API Keys**, sélectionner
    le provider **OpenRouter**, coller la clé, **Save**.
+
+### Anthropic (optionnel, post-processing uniquement)
+
+Si vous avez déjà une clé API Anthropic, le nettoyage IA (voir plus bas) l'utilise
+directement — facturé sur votre compte Anthropic, sans consommer de crédits
+OpenRouter. La transcription, elle, passe toujours par OpenRouter ou Mistral.
+
+1. Créer une clé sur https://platform.claude.com/ (section **API Keys**).
+2. Dans les paramètres de l'app, provider **Anthropic**, coller la clé (`sk-ant-…`),
+   **Save**. Sur la page Upload : section **API Key — Anthropic (optional)**.
+
+Quand une clé Anthropic est enregistrée, elle est prioritaire sur OpenRouter pour
+le nettoyage ; la supprimer fait revenir automatiquement sur OpenRouter.
 
 ### Mistral (optionnel)
 
@@ -66,9 +83,14 @@ La case **✨ AI cleanup** (à côté du bouton Transcribe, aussi sur la page Up
 passer la transcription brute par un petit modèle de chat OpenRouter qui corrige
 l'orthographe, la grammaire et la ponctuation, sans reformuler. Le texte corrigé est
 affiché et copié (y compris en mode dictée) ; la transcription brute reste
-consultable sous chaque résultat. Modèle par défaut : `~anthropic/claude-haiku-latest`
-(alias qui suit toujours le dernier Claude Haiku). Modèle et consigne sont
-modifiables dans les paramètres.
+consultable sous chaque résultat.
+
+- **Avec une clé Anthropic** : appel direct à l'API Anthropic, modèle `claude-haiku-5-5`.
+- **Sinon, via OpenRouter** : `~anthropic/claude-haiku-latest`, alias qui suit
+  toujours le dernier Claude Haiku.
+
+Les deux modèles et la consigne sont modifiables dans les paramètres (bouton
+**Reset to defaults** pour revenir aux valeurs d'origine).
 
 ### Trim silences (Silero VAD)
 
@@ -99,17 +121,30 @@ Lite restent listés en dur. Le modèle par défaut reste Whisper Large V3 Turbo
 
 **Via Mistral** : Voxtral Mini, Voxtral Small.
 
-Le prix unitaire de chaque modèle figure dans la liste des paramètres ; un coût
-estimé apparaît au-dessus du bouton REC dès qu'un audio est prêt.
+Le prix unitaire de chaque modèle figure dans la liste des paramètres. Pour les
+modèles OpenRouter, c'est le prix du provider le moins cher (« from … ») : OpenRouter
+peut router vers un provider plus cher. Un coût estimé apparaît au-dessus du bouton
+REC dès qu'un audio est prêt ; après la transcription, chaque résultat affiche le coût
+réel renvoyé par OpenRouter (et celui du nettoyage IA s'il est activé). Les modèles
+facturés au token affichent « token-based » : pas d'estimation avant, coût réel après.
 
 **Langues** : français, anglais, espagnol, allemand, italien, portugais, plus une
-option auto-detect qui laisse le modèle deviner.
+option auto-detect qui laisse le modèle deviner. La langue choisie (sélecteur à côté
+de Transcribe, ou **settings → Transcription → Default language**) est envoyée comme
+paramètre `language` à tous les modèles : OpenRouter la transmet à chaque provider.
+Pour les multimodaux, elle est ajoutée au prompt. Forcer la langue évite les erreurs
+d'auto-détection sur les dictées courtes.
+
+**Vocabulary hint** (settings → Transcription) : noms propres, jargon… envoyés comme
+`prompt` de contexte. Pris en compte par les modèles OpenAI (Whisper, GPT Transcribe),
+Groq, Together, Qwen et AssemblyAI ; ignoré sans erreur par les autres.
 
 ## Sécurité
 
-Les clés sont stockées dans le `localStorage` du navigateur (et, si autorisé, dans
+Les clés (OpenRouter, Mistral, Anthropic) sont stockées dans le `localStorage` du navigateur (et, si autorisé, dans
 le Chrome Password Manager pour synchroniser entre appareils). Le trafic réseau se
-limite au navigateur ↔ API du provider choisi — aucun backend `i_transcript`.
+limite au navigateur ↔ API du provider choisi (openrouter.ai, api.mistral.ai,
+api.anthropic.com) — aucun backend `i_transcript`.
 
 ## Développement
 

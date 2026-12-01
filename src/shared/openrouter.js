@@ -48,7 +48,10 @@ async function blobToBase64(blob) {
 
 /* Schema discovered from API: { model, input_audio: { data, format }, language? }
  * Body is JSON, NOT multipart form-data. */
-export async function postOpenRouterTranscription({ blob, modelId, language, apiKey, format, signal }) {
+/* `language` (ISO-639-1) is normalized by OpenRouter for every STT provider.
+ * `prompt` is context/vocabulary: used by OpenAI, Groq, Together, Alibaba and
+ * AssemblyAI, silently ignored by the others. */
+export async function postOpenRouterTranscription({ blob, modelId, language, prompt, apiKey, format, signal }) {
   if (!apiKey) throw new Error('OpenRouter API key missing');
   const b64 = await blobToBase64(blob);
   const body = {
@@ -56,6 +59,7 @@ export async function postOpenRouterTranscription({ blob, modelId, language, api
     input_audio: { data: b64, format }
   };
   if (language) body.language = language;
+  if (prompt && prompt.trim()) body.prompt = prompt.trim();
   const res = await fetch('https://openrouter.ai/api/v1/audio/transcriptions', {
     method: 'POST',
     headers: {

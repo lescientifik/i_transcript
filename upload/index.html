@@ -129,11 +129,43 @@
     </div>
 
     <div class="drawer-section">
+      <h3>API Key — Anthropic (optional)</h3>
+      <div class="api-key-block">
+        <form method="post" action="#" class="api-key-form" id="anthropic-key-form">
+          <input type="text" autocomplete="username" name="username"
+                 value="anthropic-api-key"
+                 readonly tabindex="-1" class="vh" aria-hidden="true">
+          <div class="key-row">
+            <input type="password" id="anthropic-key-input" name="password"
+                   autocomplete="current-password" placeholder="sk-ant-…">
+            <button type="submit" class="key-save-btn">Save</button>
+          </div>
+        </form>
+      </div>
+      <p class="help">
+        Only for the ✨ AI cleanup: when set, the cleanup calls Claude Haiku directly on your
+        Anthropic account instead of using OpenRouter credits. Transcription still needs OpenRouter.
+        Shared with the “Record live” app.
+      </p>
+    </div>
+
+    <div class="drawer-section">
       <h3>Language</h3>
       <div class="api-key-block">
         <select id="drawer-lang-select"></select>
       </div>
-      <p class="help">Shared with the “Record live” app.</p>
+      <p class="help">Shared with the “Record live” app. Sent as <code>language</code> to every model (auto-detect if empty).</p>
+    </div>
+
+    <div class="drawer-section">
+      <h3>Vocabulary hint</h3>
+      <textarea id="stt-hint" rows="2" placeholder="Pierre Dupont, OpenRouter, …"></textarea>
+      <p class="help">
+        Optional names, jargon or context (e.g. “Pierre Dupont, OpenRouter, CHU de Lyon”). Sent as
+        <code>prompt</code>: used by OpenAI (Whisper, GPT Transcribe), Groq, Together, Qwen and AssemblyAI
+        models; other models ignore it. Also added to the multimodal prompt. Note: with a hint,
+        AssemblyAI may bill its prompted rate and ignore the language setting.
+      </p>
     </div>
 
     <div class="drawer-section">

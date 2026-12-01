@@ -9,7 +9,9 @@ import {
 } from '../src/shared/openrouter.js';
 
 /* ============================================================ *
- * UPLOAD APP — steps 3.c + 3.d + 3.e:
+ * UPLOAD APP — any OpenRouter speech-to-text model (list fetched
+ * live, see src/shared/models.js) + optional AI cleanup
+ * (src/shared/postprocess.js). History of the build steps:
  *   3.c — transcription pipeline + breadcrumb + chrono + render
  *   3.d — localStorage persistence (sttbench.upload.v1) +
  *         hydratation au load + "Transcript précédent" label +
@@ -62,8 +64,11 @@ const drawerBackdrop  = document.getElementById('drawer-backdrop');
 const drawerClose     = document.getElementById('drawer-close');
 const keyForm         = document.getElementById('key-form');
 const keyInput        = document.getElementById('key-input');
+const anthropicKeyForm  = document.getElementById('anthropic-key-form');
+const anthropicKeyInput = document.getElementById('anthropic-key-input');
 const drawerLangSelect = document.getElementById('drawer-lang-select');
 const vadCheckbox     = document.getElementById('vad-enabled');
+const sttHint         = document.getElementById('stt-hint');
 const vadWarning      = document.getElementById('vad-warning');
 
 // Module-scoped state
@@ -426,7 +431,7 @@ async function onTranscribeClick() {
     setPhase('transcribing');
 
     const result = await postOpenRouterTranscription({
-      blob, modelId, language: lang, apiKey, format,
+      blob, modelId, language: lang, prompt: state.sttPrompt, apiKey, format,
       signal: abortCtrl.signal
     });
 
@@ -440,13 +445,15 @@ async function onTranscribeClick() {
       setPhase('cleaning');
       try {
         const pp = await postProcessTranscript({
-          text: raw, apiKey,
-          model: state.postProcessModel,
+          text: raw,
+          keys: state.apiKeys,
+          openrouterModel: state.postProcessModel,
+          anthropicModel: state.postProcessAnthropicModel,
           prompt: state.postProcessPrompt,
           signal: abortCtrl.signal
         });
         text = pp.text;
-        if (typeof pp.usage?.cost === 'number') ppCost = pp.usage.cost;
+        if (pp.costUsd != null) ppCost = pp.costUsd;
       } catch (err) {
         if (err?.name === 'AbortError') throw err;
         console.error('[upload] post-processing failed', err);
@@ -613,6 +620,30 @@ function persistApiKey(rawValue) {
   refreshTranscribeEnabled();
 }
 
+/* Anthropic key (optional) — only used for the AI cleanup, instead of
+ * OpenRouter credits. Shared with the main app via sttbench.v1. */
+function wireAnthropicKey() {
+  if (!anthropicKeyInput) return;
+  anthropicKeyInput.value = state.apiKeys?.anthropic || '';
+  const persist = () => {
+    if (!state.apiKeys) state.apiKeys = {};
+    state.apiKeys.anthropic = (anthropicKeyInput.value || '').trim();
+    saveState();
+  };
+  anthropicKeyInput.addEventListener('input', persist);
+  anthropicKeyInput.addEventListener('change', persist);
+  if (anthropicKeyForm) {
+    anthropicKeyForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      persist();
+      showToast(
+        state.apiKeys.anthropic ? 'Anthropic key saved' : 'Anthropic key cleared',
+        state.apiKeys.anthropic ? 'success' : 'info'
+      );
+    });
+  }
+}
+
 function wireApiKey() {
   if (!keyInput) return;
   // Live save : `input` couvre la frappe, `change` couvre l'autofill.
@@ -730,6 +761,11 @@ function init() {
   wireDropZone();
   wireDrawer();
   wireApiKey();
+  wireAnthropicKey();
+  if (sttHint) {
+    sttHint.value = state.sttPrompt || '';
+    sttHint.addEventListener('input', () => { state.sttPrompt = sttHint.value; saveState(); });
+  }
   wireLangSelectors();
   wireVadToggle();
 

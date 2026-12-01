@@ -133,6 +133,7 @@ async function transcribeOpenRouter(model, blob, lang) {
     blob: wavBlob,
     modelId: model.id,
     language: lang,
+    prompt: state.sttPrompt,
     apiKey: state.apiKeys.openrouter,
     format: 'wav',
   });
@@ -146,7 +147,9 @@ async function transcribeOpenRouterChat(model, blob, lang, prompt) {
   const b64 = await blobToBase64(wavBlob);
   const userContent = [
     { type: 'input_audio', input_audio: { data: b64, format: 'wav' } },
-    { type: 'text', text: prompt + (lang ? `\n\n(Audio language: ${lang})` : '') }
+    { type: 'text', text: prompt
+        + (lang ? `\n\n(Audio language: ${lang})` : '')
+        + ((state.sttPrompt || '').trim() ? `\n\n(Expected vocabulary / context: ${state.sttPrompt.trim()})` : '') }
   ];
   const body = {
     model: model.id,
@@ -254,11 +257,12 @@ export async function runTranscriptions() {
       try {
         const pp = await postProcessTranscript({
           text: raw,
-          apiKey: state.apiKeys.openrouter,
-          model: state.postProcessModel,
+          keys: state.apiKeys,
+          openrouterModel: state.postProcessModel,
+          anthropicModel: state.postProcessAnthropicModel,
           prompt: state.postProcessPrompt
         });
-        if (typeof pp.usage?.cost === 'number' && cost != null) cost += pp.usage.cost;
+        if (pp.costUsd != null && cost != null) cost += pp.costUsd;
         setCardResult(m.id, pp.text, cost, dur, { raw });
       } catch (ppErr) {
         console.error(ppErr);
