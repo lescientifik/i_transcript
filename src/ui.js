@@ -3,6 +3,7 @@ import { MODELS, isModelAvailable } from './shared/models.js';
 import { saveState, state } from './shared/state.js';
 import { fmtCost, refreshCostStrip, refreshPromptRowVisibility, refreshSelectedLabel, runTranscriptions } from './transcription.js';
 import { getVad } from './shared/audio-codec.js';
+import { DEFAULT_POSTPROCESS_MODEL, DEFAULT_POSTPROCESS_PROMPT } from './shared/postprocess.js';
 
 /* ============================================================ *
  * DOM REFS
@@ -37,6 +38,13 @@ export const dom = {
   defaultPrompt: $('default-prompt'),
   autoRunCopy: $('auto-run-copy'),
   vadEnabled: $('vad-enabled'),
+  ppEnabled: $('pp-enabled'),
+  ppEnabledDrawer: $('pp-enabled-drawer'),
+  ppModel: $('pp-model'),
+  ppPrompt: $('pp-prompt'),
+  ppReset: $('pp-reset'),
+  modelFilter: $('model-filter'),
+  modelCatalogStatus: $('model-catalog-status'),
   scRecord: $('sc-record'),
   scCancel: $('sc-cancel'),
   scSend: $('sc-send'),
@@ -76,7 +84,7 @@ export function renderResultsLayout() {
   for (const m of sel) {
     const cached = cachedResults[m.id];
     if (!cached || cached.audioId !== currentAudioId) continue;
-    if (cached.text != null) setCardResult(m.id, cached.text, cached.costUsd, cached.durationSec);
+    if (cached.text != null) setCardResult(m.id, cached.text, cached.costUsd, cached.durationSec, { raw: cached.raw, ppError: cached.ppError, replay: true });
     else if (cached.error) setCardError(m.id, cached.error);
   }
 }
@@ -115,6 +123,14 @@ function makeCard(model) {
   }
   card.appendChild(body);
 
+  // Raw (pre-AI-cleanup) transcript, collapsed. Filled by setCardResult.
+  const rawBox = document.createElement('details');
+  rawBox.className = 'card-raw';
+  rawBox.dataset.rawSlot = '';
+  rawBox.hidden = true;
+  rawBox.innerHTML = '<summary></summary><div class="card-raw-text"></div>';
+  card.appendChild(rawBox);
+
   const isMono = state.selectedModelIds.length === 1;
   const foot = document.createElement('div');
   foot.className = 'card-foot';
@@ -152,8 +168,24 @@ export function setCardLoading(modelId) {
   card.querySelector('[data-copy-btn]').disabled = true;
 }
 
-export function setCardResult(modelId, text, costUsd, durationSec) {
-  cachedResults[modelId] = { audioId: currentAudioId, text, costUsd, durationSec };
+/* Intermediate state while the AI cleanup runs: raw text shown dimmed. */
+export function setCardCleaning(modelId, rawText) {
+  const card = dom.resultsContainer.querySelector(`.card[data-model-id="${CSS.escape(modelId)}"]`);
+  if (!card) return;
+  const body = card.querySelector('[data-body-slot]');
+  body.contentEditable = 'false';
+  body.className = 'card-body cleaning';
+  body.textContent = rawText;
+  const badge = document.createElement('div');
+  badge.className = 'cleaning-badge';
+  badge.innerHTML = '<div class="spinner"></div><span>AI cleanup…</span>';
+  body.prepend(badge);
+  card.querySelector('[data-copy-btn]').disabled = true;
+}
+
+export function setCardResult(modelId, text, costUsd, durationSec, extra = {}) {
+  const { raw = null, ppError = null, replay = false } = extra;
+  cachedResults[modelId] = { audioId: currentAudioId, text, costUsd, durationSec, raw, ppError };
   const card = dom.resultsContainer.querySelector(`.card[data-model-id="${CSS.escape(modelId)}"]`);
   if (!card) return;
   const body = card.querySelector('[data-body-slot]');
@@ -163,11 +195,23 @@ export function setCardResult(modelId, text, costUsd, durationSec) {
   body.spellcheck = false;
   const slot = card.querySelector('[data-cost-slot]');
   slot.innerHTML = `<b>${fmtCost(costUsd)}</b><span class="duration">${durationSec.toFixed(1)}s audio</span>`;
+  const rawBox = card.querySelector('[data-raw-slot]');
+  if (rawBox) {
+    const showRaw = raw != null && (raw !== text || ppError);
+    rawBox.hidden = !showRaw;
+    if (showRaw) {
+      rawBox.querySelector('summary').textContent = ppError
+        ? `⚠ AI cleanup failed — showing raw transcript (${ppError.substring(0, 120)})`
+        : 'raw transcript (before AI cleanup)';
+      rawBox.classList.toggle('failed', !!ppError);
+      rawBox.querySelector('.card-raw-text').textContent = ppError ? '' : raw;
+    }
+  }
   const copyBtn = card.querySelector('[data-copy-btn]');
   copyBtn.disabled = !text;
   updateRecorderUI(); // refresh Send button (may now be disabled)
   // Auto-copy in mono mode when the option is on
-  if (state.autoRunCopy && state.selectedModelIds.length === 1 && text) {
+  if (!replay && state.autoRunCopy && state.selectedModelIds.length === 1 && text) {
     copyToClipboard(text, copyBtn);
   }
 }
@@ -194,6 +238,9 @@ export function openDrawer() {
   dom.defaultPrompt.value = state.defaultPrompt;
   dom.autoRunCopy.checked = !!state.autoRunCopy;
   dom.vadEnabled.checked = !!state.vadEnabled;
+  dom.ppEnabledDrawer.checked = !!state.postProcessEnabled;
+  dom.ppModel.value = state.postProcessModel || '';
+  dom.ppPrompt.value = state.postProcessPrompt || '';
   dom.scRecord.value = state.shortcuts.record;
   dom.scCancel.value = state.shortcuts.cancel;
   dom.scSend.value = state.shortcuts.send;
@@ -206,9 +253,11 @@ function closeDrawer() {
   dom.drawer.classList.remove('open');
 }
 
-function refreshModelList() {
+export function refreshModelList() {
   dom.modelList.innerHTML = '';
+  const q = (dom.modelFilter?.value || '').trim().toLowerCase();
   for (const m of MODELS) {
+    if (q && !`${m.name} ${m.id} ${m.provider} ${m.tags.join(' ')}`.toLowerCase().includes(q)) continue;
     const isSel = state.selectedModelIds.includes(m.id);
     const available = isModelAvailable(m);
     const item = document.createElement('label');
@@ -354,7 +403,9 @@ function copyMonoResult() {
   if (state.selectedModelIds.length !== 1) return;
   const card = dom.resultsContainer.querySelector('.card');
   if (!card) return;
-  const text = card.querySelector('[data-body-slot]').textContent || '';
+  const bodyEl = card.querySelector('[data-body-slot]');
+  if (bodyEl.classList.contains('cleaning') || bodyEl.classList.contains('loading')) { showToast('Still processing…', 'info'); return; }
+  const text = bodyEl.textContent || '';
   if (!text || text.startsWith('—')) { showToast('Nothing to copy', 'error'); return; }
   copyToClipboard(text, card.querySelector('[data-copy-btn]'));
 }
@@ -469,6 +520,36 @@ dom.vadEnabled.addEventListener('change', (e) => {
   // Warm up the model in the background so the first real use is instant.
   if (state.vadEnabled) getVad().catch(err => console.warn('VAD preload failed', err));
 });
+/* AI post-processing — one flag, two checkboxes (recorder row + drawer). */
+export function refreshPostProcessUI() {
+  dom.ppEnabled.checked = !!state.postProcessEnabled;
+  dom.ppEnabledDrawer.checked = !!state.postProcessEnabled;
+}
+function setPostProcessEnabled(on) {
+  state.postProcessEnabled = !!on;
+  saveState();
+  refreshPostProcessUI();
+}
+dom.ppEnabled.addEventListener('change', (e) => setPostProcessEnabled(e.target.checked));
+dom.ppEnabledDrawer.addEventListener('change', (e) => setPostProcessEnabled(e.target.checked));
+dom.ppModel.addEventListener('input', (e) => {
+  state.postProcessModel = e.target.value.trim() || DEFAULT_POSTPROCESS_MODEL;
+  saveState();
+});
+dom.ppPrompt.addEventListener('input', (e) => {
+  state.postProcessPrompt = e.target.value.trim() ? e.target.value : DEFAULT_POSTPROCESS_PROMPT;
+  saveState();
+});
+dom.ppReset.addEventListener('click', () => {
+  state.postProcessModel = DEFAULT_POSTPROCESS_MODEL;
+  state.postProcessPrompt = DEFAULT_POSTPROCESS_PROMPT;
+  saveState();
+  dom.ppModel.value = state.postProcessModel;
+  dom.ppPrompt.value = state.postProcessPrompt;
+  showToast('AI post-processing reset to defaults', 'info');
+});
+dom.modelFilter.addEventListener('input', () => refreshModelList());
+
 dom.langSelect.addEventListener('change', (e) => { state.lang = e.target.value; saveState(); });
 
 // Shortcut capture

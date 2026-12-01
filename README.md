@@ -60,6 +60,16 @@ Cocher **Auto-transcribe and copy when recording stops** et ne garder qu'un seul
 modèle : chaque enregistrement déclenche transcription + copie automatique. Pratique
 pour dicter dans une autre application.
 
+### Post-processing IA
+
+La case **✨ AI cleanup** (à côté du bouton Transcribe, aussi sur la page Upload) fait
+passer la transcription brute par un petit modèle de chat OpenRouter qui corrige
+l'orthographe, la grammaire et la ponctuation, sans reformuler. Le texte corrigé est
+affiché et copié (y compris en mode dictée) ; la transcription brute reste
+consultable sous chaque résultat. Modèle par défaut : `~anthropic/claude-haiku-latest`
+(alias qui suit toujours le dernier Claude Haiku). Modèle et consigne sont
+modifiables dans les paramètres.
+
 ### Trim silences (Silero VAD)
 
 L'option **Trim silences** active un VAD local (modèle dans le navigateur, aucun
@@ -81,8 +91,11 @@ frappe de la touche cible.
 
 ## Modèles et langues
 
-**Via OpenRouter** : Whisper Large V3 Turbo, Whisper Large V3, Whisper 1,
-GPT-4o Transcribe, GPT-4o Mini Transcribe, Voxtral Small 24B, Gemini 3.1 Flash Lite.
+**Via OpenRouter** : la liste est récupérée en direct au chargement de la page
+(`GET /api/v1/models?output_modalities=transcription`, public, sans clé) : Whisper,
+GPT Transcribe, Voxtral Transcribe, Scribe, Nova-3, Parakeet, Grok STT, etc. Le dernier
+résultat est mis en cache local. Les multimodaux Voxtral Small 24B et Gemini 3.1 Flash
+Lite restent listés en dur. Le modèle par défaut reste Whisper Large V3 Turbo.
 
 **Via Mistral** : Voxtral Mini, Voxtral Small.
 

@@ -114,3 +114,144 @@ export function isModelAvailable(model) {
   return !!(state.apiKeys[model.requiredKey] || '').trim();
 }
 
+/* ============================================================ *
+ * DYNAMIC CATALOG (OpenRouter)
+ *
+ * OpenRouter exposes every dedicated speech-to-text model at
+ *   GET /api/v1/models?output_modalities=transcription
+ * (public, no key, CORS-enabled). We merge that list into MODELS:
+ *   - curated entries keep their name/tags; their per-second price is
+ *     refreshed from the live data when available;
+ *   - unknown models are appended (newest first).
+ * The last successful response is cached in localStorage so the full
+ * list (and a selection pointing at a dynamic model) is available
+ * synchronously at startup, before the network round-trip.
+ *
+ * MODELS is mutated in place so every importer sees the new entries.
+ * ============================================================ */
+const OR_TRANSCRIPTION_MODELS_URL = 'https://openrouter.ai/api/v1/models?output_modalities=transcription';
+const MODELS_CACHE_KEY = 'sttbench.models.v1';
+
+function fmtUsd(v) {
+  if (v >= 1) return '$' + v.toFixed(2);
+  if (v >= 0.01) return '$' + v.toFixed(3).replace(/0$/, '');
+  return '$' + Number(v.toPrecision(2)).toString();
+}
+
+/* Turns OpenRouter's `pricing` object into our pricing shape.
+ * For audio->transcription models with completion = 0, `prompt` is the
+ * price per second of audio (e.g. whisper-1: 0.0001 = $0.006/min).
+ * Token-priced models (completion > 0) and odd values (> $0.01/s) have
+ * no reliable per-duration conversion → 'unknown' (the real cost from
+ * the response's `usage.cost` is still shown after the run). */
+export function pricingFromOpenRouter(orPricing) {
+  const prompt = Number(orPricing?.prompt);
+  const completion = Number(orPricing?.completion);
+  if (Number.isFinite(prompt) && prompt >= 0 && prompt <= 0.01 && !(completion > 0)) {
+    return {
+      pricing: { type: 'per_second', perSec: prompt },
+      priceLabel: prompt === 0 ? 'free' : `${fmtUsd(prompt * 60)} / min · ${fmtUsd(prompt * 3600)} / hour`
+    };
+  }
+  return { pricing: { type: 'unknown' }, priceLabel: 'token-based (see OpenRouter)' };
+}
+
+function normalizeRemoteModel(m) {
+  const { pricing, priceLabel } = pricingFromOpenRouter(m.pricing);
+  return {
+    id: m.id,
+    provider: 'openrouter', requiredKey: 'openrouter',
+    endpoint: 'transcription',
+    // "OpenAI: Whisper 1" → "Whisper 1"
+    name: String(m.name || m.id).replace(/^[^:]{1,40}:\s*/, ''),
+    priceLabel,
+    pricing,
+    tags: ['STT dédié'],
+    created: m.created || 0,
+    dynamic: true
+  };
+}
+
+/* Merge normalized remote entries into MODELS (idempotent). */
+export function mergeRemoteModels(remote) {
+  const fresh = [];
+  for (const r of remote) {
+    const existing = MODELS.find(m => m.id === r.id && m.provider === 'openrouter');
+    if (existing) {
+      // Refresh price only when the live data is a plain per-second price.
+      if (!existing.dynamic && r.pricing.type === 'per_second'
+          && existing.endpoint === 'transcription'
+          && existing.pricing.type !== 'multimodal'
+          && !['openai/gpt-4o-transcribe', 'openai/gpt-4o-mini-transcribe'].includes(existing.id)) {
+        existing.pricing = r.pricing;
+        existing.priceLabel = r.priceLabel;
+      } else if (existing.dynamic) {
+        Object.assign(existing, r);
+      }
+      continue;
+    }
+    fresh.push(r);
+  }
+  fresh.sort((a, b) => (b.created || 0) - (a.created || 0));
+  // Insert after the last OpenRouter entry so Mistral-direct stays at the bottom.
+  let idx = MODELS.length;
+  while (idx > 0 && MODELS[idx - 1].provider !== 'openrouter') idx--;
+  MODELS.splice(idx, 0, ...fresh);
+  return fresh.length;
+}
+
+function loadCachedRemote() {
+  try {
+    const raw = localStorage.getItem(MODELS_CACHE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed?.models)) mergeRemoteModels(parsed.models);
+  } catch { /* ignore corrupt cache */ }
+}
+loadCachedRemote();
+
+/* Fetch the live list, merge it, cache it. Resolves to the number of
+ * models added (0 on network failure — the curated list still works). */
+export async function refreshModelsFromOpenRouter({ signal } = {}) {
+  try {
+    const res = await fetch(OR_TRANSCRIPTION_MODELS_URL, { signal });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const json = await res.json();
+    const remote = (json?.data || [])
+      .filter(m => (m.architecture?.output_modalities || []).includes('transcription'))
+      .map(normalizeRemoteModel);
+    const added = mergeRemoteModels(remote);
+    try {
+      localStorage.setItem(MODELS_CACHE_KEY, JSON.stringify({ fetchedAt: Date.now(), models: remote }));
+    } catch { /* quota: ignore */ }
+    return added;
+  } catch (err) {
+    console.warn('[models] could not refresh OpenRouter catalog', err);
+    return 0;
+  }
+}
+
+/* ============================================================ *
+ * COST ESTIMATE (shared by main app + upload app)
+ * Returns null when the price is unknown.
+ * ============================================================ */
+export function estimateCost(model, durationSec, completionTokens = null) {
+  const p = model?.pricing;
+  if (!p) return null;
+  const durMin = durationSec / 60;
+  switch (p.type) {
+    case 'per_second': return p.perSec * durationSec;
+    case 'per_minute': return p.perMin * durMin;
+    case 'per_hour':   return p.perHour * (durationSec / 3600);
+    case 'multimodal': {
+      let audioCost = 0;
+      if (p.audioPerSec)        audioCost = p.audioPerSec * durationSec;
+      else if (p.audioPerToken) audioCost = p.audioPerToken * (p.audioTokensPerSec || 1500) * durationSec;
+      const outTokens = completionTokens != null ? completionTokens : 195 * durMin; // fallback estimate
+      const textCost = (p.textOutPerToken || 0) * outTokens;
+      return audioCost + textCost;
+    }
+  }
+  return null;
+}
+

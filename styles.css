@@ -753,3 +753,53 @@ input.vh {
   line-height: 1.5;
 }
 
+
+/* ============================================================ *
+ * AI POST-PROCESSING + DYNAMIC MODEL LIST
+ * ============================================================ */
+.pp-toggle {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 12.5px; color: var(--text-2);
+  cursor: pointer; user-select: none;
+}
+.pp-toggle input { accent-color: var(--accent); }
+.card-body.cleaning { color: var(--text-3); position: relative; }
+.cleaning-badge {
+  display: flex; align-items: center; gap: 8px;
+  font-family: var(--mono); font-size: 11px; color: var(--accent-2);
+  text-transform: uppercase; letter-spacing: 0.06em;
+  margin-bottom: 8px;
+}
+.cleaning-badge .spinner { width: 12px; height: 12px; border-width: 2px; }
+.card-raw { border-top: 1px dashed var(--border); padding: 8px 16px; }
+.card-raw summary {
+  cursor: pointer; font-family: var(--mono); font-size: 10.5px;
+  color: var(--text-3); text-transform: uppercase; letter-spacing: 0.06em;
+}
+.card-raw.failed summary { color: var(--accent-2); text-transform: none; letter-spacing: 0; }
+.card-raw-text {
+  margin-top: 8px; color: var(--text-2);
+  font-family: var(--serif); font-size: 14px; line-height: 1.5;
+  white-space: pre-wrap; word-wrap: break-word;
+  max-height: 260px; overflow-y: auto;
+}
+.card-raw-text:empty { display: none; }
+.model-filter { margin-bottom: 8px; }
+.pp-reset-btn {
+  margin-top: 8px;
+  background: var(--bg-3); border: 1px solid var(--border);
+  color: var(--text-2); padding: 6px 10px; border-radius: 6px; font-size: 12px;
+  cursor: pointer;
+}
+.pp-reset-btn:hover { color: var(--text); border-color: var(--border-2); }
+.drawer-section code {
+  font-family: var(--mono); font-size: 11px;
+  background: var(--bg-3); padding: 1px 4px; border-radius: 3px;
+}
+.upload-pp-row { margin-top: 4px; }
+.upload-raw { margin-top: 10px; }
+.upload-raw summary {
+  cursor: pointer; font-family: var(--mono); font-size: 10.5px;
+  color: var(--text-3); text-transform: uppercase; letter-spacing: 0.06em;
+}
+.upload-raw .card-raw-text { margin-top: 8px; }

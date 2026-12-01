@@ -47,6 +47,11 @@
       </div>
     </div>
 
+    <label class="pp-toggle upload-pp-row" title="Fix spelling, grammar and punctuation with a small AI model after transcription">
+      <input type="checkbox" id="pp-enabled">
+      <span>✨ AI cleanup (spelling, grammar, punctuation) — shared with “Record live”</span>
+    </label>
+
     <div class="upload-cost-strip" id="cost-strip" data-role="cost-strip" hidden></div>
 
     <div class="upload-breadcrumb" id="phase-breadcrumb" data-role="breadcrumb" hidden>
@@ -55,6 +60,8 @@
       <span class="upload-step" data-phase="uploading">Uploading</span>
       <span class="upload-step-sep">→</span>
       <span class="upload-step" data-phase="transcribing">Transcribing</span>
+      <span class="upload-step-sep" data-pp-only>→</span>
+      <span class="upload-step" data-phase="cleaning" data-pp-only>AI cleanup</span>
     </div>
 
     <div class="upload-chrono" id="chrono" data-role="chrono" hidden>0:00</div>
@@ -77,6 +84,11 @@
 
     <pre id="transcript-output" class="upload-transcript-pre"
          data-role="transcript" tabindex="0"></pre>
+
+    <details class="upload-raw" id="raw-output" hidden>
+      <summary id="raw-summary">raw transcript (before AI cleanup)</summary>
+      <div class="card-raw-text" id="raw-text"></div>
+    </details>
 
     <div class="upload-result-actions" id="result-actions" hidden>
       <button id="btn-download" class="send-btn upload-btn-download"

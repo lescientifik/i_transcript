@@ -1,6 +1,7 @@
 import { state, saveState } from '../src/shared/state.js';
 import { decodeTo16kMono, trimWithVAD } from '../src/shared/audio-codec.js';
-import { MODELS } from '../src/shared/models.js';
+import { MODELS, estimateCost, refreshModelsFromOpenRouter } from '../src/shared/models.js';
+import { postProcessTranscript } from '../src/shared/postprocess.js';
 import {
   extensionToFormat,
   EXTENSION_TO_FORMAT,
@@ -49,6 +50,10 @@ const resultActions   = document.getElementById('result-actions');
 const btnDownload     = document.getElementById('btn-download');
 const btnCopy         = document.getElementById('btn-copy');
 const toastEl         = document.getElementById('toast');
+const ppCheckbox      = document.getElementById('pp-enabled');
+const rawOutput       = document.getElementById('raw-output');
+const rawSummary      = document.getElementById('raw-summary');
+const rawText         = document.getElementById('raw-text');
 
 // Settings drawer DOM refs (step 3.e)
 const settingsBtn     = document.getElementById('settings-btn');
@@ -101,25 +106,6 @@ function persistLastTranscript(entry) {
 
 /* ---------- cost helpers (mirrored from src/transcription.js) ---------- */
 
-function estimateCost(model, durationSec) {
-  const p = model?.pricing;
-  if (!p) return 0;
-  const durMin = durationSec / 60;
-  switch (p.type) {
-    case 'per_minute': return p.perMin * durMin;
-    case 'per_hour':   return p.perHour * (durationSec / 3600);
-    case 'multimodal': {
-      let audioCost = 0;
-      if (p.audioPerSec)        audioCost = p.audioPerSec * durationSec;
-      else if (p.audioPerToken) audioCost = p.audioPerToken * (p.audioTokensPerSec || 1500) * durationSec;
-      const outTokens = 195 * durMin;
-      const textCost = (p.textOutPerToken || 0) * outTokens;
-      return audioCost + textCost;
-    }
-  }
-  return 0;
-}
-
 function fmtCost4(usd) {
   return '$' + (usd || 0).toFixed(4);
 }
@@ -133,20 +119,30 @@ function fmtDuration(sec) {
 
 /* ---------- populate selects ---------- */
 
+/* Every OpenRouter dedicated STT model (curated + fetched live). They all
+ * share the /audio/transcriptions endpoint, which accepts the file natively. */
 function populateModelSelect() {
-  const whispers = MODELS.filter(m =>
-    m.provider === 'openrouter' && m.id.toLowerCase().includes('whisper')
-  );
+  const previous = modelSelect.value;
+  const models = MODELS.filter(m => m.provider === 'openrouter' && m.endpoint === 'transcription');
   modelSelect.innerHTML = '';
-  for (const m of whispers) {
-    const opt = document.createElement('option');
-    opt.value = m.id;
-    opt.textContent = `${m.name} — ${m.priceLabel}`;
-    modelSelect.appendChild(opt);
+  const groups = [
+    ['Curated', models.filter(m => !m.dynamic)],
+    ['More on OpenRouter (newest first)', models.filter(m => m.dynamic)]
+  ];
+  for (const [label, list] of groups) {
+    if (!list.length) continue;
+    const og = document.createElement('optgroup');
+    og.label = label;
+    for (const m of list) {
+      const opt = document.createElement('option');
+      opt.value = m.id;
+      opt.textContent = `${m.name} — ${m.priceLabel}`;
+      og.appendChild(opt);
+    }
+    modelSelect.appendChild(og);
   }
-  if (whispers.some(m => m.id === DEFAULT_WHISPER_ID)) {
-    modelSelect.value = DEFAULT_WHISPER_ID;
-  }
+  const wanted = previous || DEFAULT_WHISPER_ID;
+  if (models.some(m => m.id === wanted)) modelSelect.value = wanted;
 }
 
 function populateLangSelect() {
@@ -220,8 +216,9 @@ function renderCostStrip() {
     return;
   }
   const cost = estimateCost(model, selectedDurationSec);
+  const costLabel = cost == null ? 'unknown' : fmtCost4(cost);
   costStrip.textContent =
-    `Estimated cost: ${fmtCost4(cost)} (${fmtDuration(selectedDurationSec)} · ${model.priceLabel})`;
+    `Estimated cost: ${costLabel} (${fmtDuration(selectedDurationSec)} · ${model.priceLabel})`;
   costStrip.hidden = false;
 }
 
@@ -307,10 +304,13 @@ function wireDropZone() {
 
 /* ---------- breadcrumb (3-phase visual indicator) ---------- */
 
-const PHASE_ORDER = ['encoding', 'uploading', 'transcribing'];
+const PHASE_ORDER = ['encoding', 'uploading', 'transcribing', 'cleaning'];
 
 function setPhase(phase) {
   breadcrumb.hidden = false;
+  for (const el of breadcrumb.querySelectorAll('[data-pp-only]')) {
+    el.hidden = !state.postProcessEnabled;
+  }
   const idx = PHASE_ORDER.indexOf(phase);
   for (const step of breadcrumb.querySelectorAll('.upload-step')) {
     const p = step.dataset.phase;
@@ -430,17 +430,45 @@ async function onTranscribeClick() {
       signal: abortCtrl.signal
     });
 
-    const text = result.text || '';
+    const raw = result.text || '';
+    let text = raw;
+    let ppError = null;
+    let ppCost = 0;
+
+    /* Phase 4 (optional) — AI cleanup */
+    if (state.postProcessEnabled && raw.trim()) {
+      setPhase('cleaning');
+      try {
+        const pp = await postProcessTranscript({
+          text: raw, apiKey,
+          model: state.postProcessModel,
+          prompt: state.postProcessPrompt,
+          signal: abortCtrl.signal
+        });
+        text = pp.text;
+        if (typeof pp.usage?.cost === 'number') ppCost = pp.usage.cost;
+      } catch (err) {
+        if (err?.name === 'AbortError') throw err;
+        console.error('[upload] post-processing failed', err);
+        ppError = err?.message || String(err);
+        showToast('AI cleanup failed — raw transcript kept', 'error');
+      }
+    }
+
     /* Atomic replace : <pre> ← new text, label cleared,
      * localStorage écrit en dernier. */
     transcriptPre.textContent = text;
+    renderRaw(raw !== text || ppError ? raw : null, ppError);
     clearPreviousLabel();
     resultActions.hidden = false;
 
     const model = MODELS.find(m => m.id === modelId);
-    const estimatedCostUsd = model ? estimateCost(model, selectedDurationSec) : 0;
+    const estimated = model ? estimateCost(model, selectedDurationSec) : null;
+    const transcriptionCost = typeof result.usage?.cost === 'number' ? result.usage.cost : estimated;
+    const estimatedCostUsd = transcriptionCost == null ? null : transcriptionCost + ppCost;
     persistLastTranscript({
       text,
+      raw: raw !== text ? raw : null,
       sourceName: file.name,
       modelId,
       lang,
@@ -526,10 +554,26 @@ async function onCopyClick() {
 
 /* ---------- hydratation au load ---------- */
 
+/* Raw transcript (before AI cleanup), collapsed under the result. */
+function renderRaw(raw, ppError = null) {
+  if (!rawOutput) return;
+  if (raw == null && !ppError) {
+    rawOutput.hidden = true;
+    rawText.textContent = '';
+    return;
+  }
+  rawOutput.hidden = false;
+  rawSummary.textContent = ppError
+    ? `⚠ AI cleanup failed — showing raw transcript (${ppError.substring(0, 120)})`
+    : 'raw transcript (before AI cleanup)';
+  rawText.textContent = ppError ? '' : raw;
+}
+
 function hydrateFromLastTranscript() {
   const { lastTranscript } = loadUploadState();
   if (!lastTranscript || !lastTranscript.text) return;
   transcriptPre.textContent = lastTranscript.text;
+  renderRaw(lastTranscript.raw ?? null);
   resultActions.hidden = false;
   if (lastTranscript.sourceName) {
     showPreviousLabel(lastTranscript.sourceName);
@@ -702,9 +746,24 @@ function init() {
     refreshTranscribeEnabled();
   });
 
+  if (ppCheckbox) {
+    ppCheckbox.checked = !!state.postProcessEnabled;
+    ppCheckbox.addEventListener('change', () => {
+      state.postProcessEnabled = ppCheckbox.checked;
+      saveState();
+    });
+  }
+
   hydrateFromLastTranscript();
   refreshTranscribeEnabled();
   maybeAutoOpenDrawer();
+
+  // Pull the live list of OpenRouter transcription models (non-blocking).
+  refreshModelsFromOpenRouter().then(() => {
+    populateModelSelect();
+    renderCostStrip();
+    refreshTranscribeEnabled();
+  });
 }
 
 init();

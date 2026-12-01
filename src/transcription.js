@@ -1,30 +1,10 @@
 import { hasFreshSuccess, recordedBlob, recordedDurationSec } from './audio.js';
-import { MODELS, isModelAvailable } from './shared/models.js';
+import { MODELS, estimateCost, isModelAvailable } from './shared/models.js';
 import { state } from './shared/state.js';
-import { dom, setCardError, setCardLoading, setCardResult, showToast } from './ui.js';
+import { dom, setCardCleaning, setCardError, setCardLoading, setCardResult, showToast } from './ui.js';
+import { postProcessTranscript } from './shared/postprocess.js';
 import { postOpenRouterTranscription } from './shared/openrouter.js';
 import { blobToWav } from './shared/audio-codec.js';
-
-/* ============================================================ *
- * COST CALCULATION
- * ============================================================ */
-function estimateCost(model, durationSec, completionTokens = null) {
-  const p = model.pricing;
-  const durMin = durationSec / 60;
-  switch (p.type) {
-    case 'per_minute': return p.perMin * durMin;
-    case 'per_hour':   return p.perHour * (durationSec / 3600);
-    case 'multimodal': {
-      let audioCost = 0;
-      if (p.audioPerSec)        audioCost = p.audioPerSec * durationSec;
-      else if (p.audioPerToken) audioCost = p.audioPerToken * (p.audioTokensPerSec || 1500) * durationSec;
-      const outTokens = completionTokens != null ? completionTokens : 195 * durMin; // fallback estimate
-      const textCost = (p.textOutPerToken || 0) * outTokens;
-      return audioCost + textCost;
-    }
-  }
-  return 0;
-}
 
 export function fmtCost(usd) {
   if (usd == null) return '—';
@@ -54,6 +34,7 @@ export function refreshCostStrip() {
   }
   for (const m of available) {
     const cost = estimateCost(m, dur);
+    if (cost == null) continue;
     const item = document.createElement('span');
     item.className = 'cost-item';
     item.innerHTML = `<span>${shortName(m)}</span><span class="mid">·</span><b>${fmtCost(cost)}</b>`;
@@ -254,22 +235,39 @@ export async function runTranscriptions() {
     return;
   }
 
+  const postProcess = !!state.postProcessEnabled;
+
   // Run available ones in parallel
   await Promise.all(runnable.map(async (m) => {
     try {
       const { text, usage } = await transcribeWith(m, recordedBlob, lang, prompt);
-      let cost;
-      if (m.pricing.type === 'multimodal') {
-        const completionTokens = usage?.completion_tokens ?? null;
-        cost = estimateCost(m, dur, completionTokens);
-      } else {
-        cost = estimateCost(m, dur);
+      // Prefer the real cost reported by OpenRouter; fall back to our estimate.
+      let cost = typeof usage?.cost === 'number'
+        ? usage.cost
+        : estimateCost(m, dur, m.pricing.type === 'multimodal' ? (usage?.completion_tokens ?? null) : null);
+      const raw = text || '';
+      if (!postProcess || !raw.trim()) {
+        setCardResult(m.id, raw || '— empty result —', cost, dur);
+        return;
       }
-      setCardResult(m.id, text || '— empty result —', cost, dur);
+      setCardCleaning(m.id, raw);
+      try {
+        const pp = await postProcessTranscript({
+          text: raw,
+          apiKey: state.apiKeys.openrouter,
+          model: state.postProcessModel,
+          prompt: state.postProcessPrompt
+        });
+        if (typeof pp.usage?.cost === 'number' && cost != null) cost += pp.usage.cost;
+        setCardResult(m.id, pp.text, cost, dur, { raw });
+      } catch (ppErr) {
+        console.error(ppErr);
+        setCardResult(m.id, raw, cost, dur, { raw, ppError: ppErr.message || String(ppErr) });
+        showToast('AI cleanup failed — raw transcript kept', 'error');
+      }
     } catch (err) {
       console.error(err);
       setCardError(m.id, err.message || String(err));
     }
   }));
 }
-

@@ -1,6 +1,8 @@
 /* ============================================================ *
  * STATE & LOCAL STORAGE
  * ============================================================ */
+import { DEFAULT_POSTPROCESS_MODEL, DEFAULT_POSTPROCESS_PROMPT } from './postprocess.js';
+
 const STORAGE_KEY = 'sttbench.v1';
 
 const DEFAULT_STATE = {
@@ -11,6 +13,9 @@ const DEFAULT_STATE = {
   defaultPrompt: 'Transcris cet audio mot à mot. Réponds uniquement avec la transcription, sans aucun commentaire.',
   autoRunCopy: false,
   vadEnabled: false,
+  postProcessEnabled: false,
+  postProcessModel: DEFAULT_POSTPROCESS_MODEL,
+  postProcessPrompt: DEFAULT_POSTPROCESS_PROMPT,
   shortcuts: {
     record: 'F',
     cancel: 'Z',
